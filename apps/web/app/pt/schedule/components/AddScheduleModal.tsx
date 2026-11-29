@@ -1,6 +1,5 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
 import {
   Clock,
   Dumbbell,
@@ -12,30 +11,9 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import type { PTSessionItem } from '@repo/types';
-import { formatYYYYMMDD, formatDisplayDate, getCalendarMonthInfo } from '../../../../utils/date';
 import type { AddScheduleModalProps } from '../../../../interface';
-import { toast } from '../../../../utils/toast';
-
-const TIME_OPTIONS = Array.from({ length: 48 }, (_, i) => {
-  const hour = Math.floor(i / 2)
-    .toString()
-    .padStart(2, '0');
-  const minute = i % 2 === 0 ? '00' : '30';
-  return `${hour}:${minute}`;
-});
-
-const timeToMinutes = (t: string) => {
-  const [h, m] = t.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-};
-
-const minutesToTime = (mins: number) => {
-  const safeMins = Math.max(0, Math.min(mins, 23 * 60 + 30));
-  const h = String(Math.floor(safeMins / 60)).padStart(2, '0');
-  const m = String(safeMins % 60).padStart(2, '0');
-  return `${h}:${m}`;
-};
+import { TIME_OPTIONS, formatCalendarCellISO } from './scheduleTimeHelpers';
+import { useAddScheduleForm } from './useAddScheduleForm';
 
 const AddScheduleModal = ({
   isOpen,
@@ -45,111 +23,47 @@ const AddScheduleModal = ({
   defaultStartTime = '08:00',
   defaultDate = new Date(),
 }: AddScheduleModalProps) => {
-  const [selectedStudentId, setSelectedStudentId] = useState<string>(
-    students[0]?.id || ''
-  );
-  const [sessionDate, setSessionDate] = useState<string>(() =>
-    formatYYYYMMDD(defaultDate)
-  );
-  const [startTime, setStartTime] = useState<string>(defaultStartTime);
-  const [endTime, setEndTime] = useState<string>('09:00');
-  const [workoutName, setWorkoutName] = useState<string>(
-    'Tập Lưng & Bụng Cá Nhân Hóa'
-  );
-
-  const [isStudentDropdownOpen, setIsStudentDropdownOpen] = useState(false);
-  const [isStartDropdownOpen, setIsStartDropdownOpen] = useState(false);
-  const [isEndDropdownOpen, setIsEndDropdownOpen] = useState(false);
-  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
-
-  // Calendar navigation state
-  const [viewDate, setViewDate] = useState<Date>(() => defaultDate || new Date());
-
-  // Sync initial startTime and sessionDate when opening modal
-  useEffect(() => {
-    if (isOpen) {
-      const initDate = defaultDate || new Date();
-      setSessionDate(formatYYYYMMDD(initDate));
-      setViewDate(initDate);
-      setStartTime(defaultStartTime);
-      const startHour = parseInt(defaultStartTime.split(':')[0] || '8', 10);
-      const endHourStr = (startHour + 1).toString().padStart(2, '0');
-      setEndTime(`${endHourStr}:00`);
-    }
-  }, [isOpen, defaultStartTime, defaultDate]);
-
-  const startMins = useMemo(() => timeToMinutes(startTime), [startTime]);
-  const endMins = useMemo(() => timeToMinutes(endTime), [endTime]);
-  const durationMinutes = endMins - startMins;
-  const isTimeValid = durationMinutes >= 30;
-
-  const validEndOptions = useMemo(() => {
-    return TIME_OPTIONS.filter((t) => timeToMinutes(t) > startMins);
-  }, [startMins]);
-
-  const handleStartTimeChange = (newStartTime: string) => {
-    setStartTime(newStartTime);
-    setIsStartDropdownOpen(false);
-
-    const newStartMins = timeToMinutes(newStartTime);
-    const curEndMins = timeToMinutes(endTime);
-
-    if (curEndMins <= newStartMins || curEndMins - newStartMins < 30) {
-      setEndTime(minutesToTime(newStartMins + 60));
-    }
-  };
-
-  const handleEndTimeChange = (newEndTime: string) => {
-    const newEndMins = timeToMinutes(newEndTime);
-    if (newEndMins <= startMins) {
-      toast.error('Giờ kết thúc ca tập phải sau giờ bắt đầu!');
-      return;
-    }
-    setEndTime(newEndTime);
-    setIsEndDropdownOpen(false);
-  };
+  const {
+    selectedStudentId,
+    setSelectedStudentId,
+    selectedStudent,
+    sessionDate,
+    startTime,
+    endTime,
+    workoutName,
+    setWorkoutName,
+    isStudentDropdownOpen,
+    setIsStudentDropdownOpen,
+    isStartDropdownOpen,
+    setIsStartDropdownOpen,
+    isEndDropdownOpen,
+    setIsEndDropdownOpen,
+    isDatePickerOpen,
+    setIsDatePickerOpen,
+    durationMinutes,
+    isTimeValid,
+    validEndOptions,
+    calendarInfo,
+    displayDateStr,
+    todayISO,
+    handleStartTimeChange,
+    handleEndTimeChange,
+    handleSubmit,
+    handlePrevMonth,
+    handleNextMonth,
+    handleSelectDay,
+    handleToday,
+  } = useAddScheduleForm({
+    isOpen,
+    students,
+    defaultStartTime,
+    defaultDate,
+    onAddSession,
+    onClose,
+  });
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!isTimeValid) {
-      toast.error('Thời gian ca tập không hợp lệ! Ca tập phải kéo dài tối thiểu 30 phút.');
-      return;
-    }
-
-    const studentObj = students.find((s) => s.id === selectedStudentId) ||
-      students[0] || {
-        id: `st-${Date.now()}`,
-        fullName: 'Học viên chọn',
-        avatarUrl: '/default-avatar.svg',
-        packageName: 'Gói PT 1:1 VIP',
-        remainingSessions: 10,
-        totalSessions: 12,
-      };
-
-    const newSession: PTSessionItem = {
-      id: `session-custom-${Date.now()}`,
-      timeSlot: `${startTime} - ${endTime}`,
-      studentId: studentObj.id,
-      studentName: studentObj.fullName,
-      studentAvatar: studentObj.avatarUrl || '/default-avatar.svg',
-      workoutName: workoutName || 'Giáo Án Tập Luyện 1:1',
-      status: 'PENDING',
-      remainingSessions: studentObj.remainingSessions || 10,
-      totalSessions: studentObj.totalSessions || 12,
-      scheduledDate: sessionDate,
-    };
-
-    onAddSession(newSession);
-    onClose();
-  };
-
-  const selectedStudent =
-    students.find((s) => s.id === selectedStudentId) || students[0];
-
-  // Calendar calculations from utils/date
   const {
     year,
     month,
@@ -157,36 +71,7 @@ const AddScheduleModal = ({
     daysInMonth,
     daysInPrevMonth,
     monthName,
-  } = getCalendarMonthInfo(viewDate);
-
-  const displayDateStr = sessionDate
-    ? formatDisplayDate(new Date(sessionDate + 'T00:00:00'))
-    : 'Chọn ngày';
-
-  const todayISO = formatYYYYMMDD(new Date());
-
-  const handlePrevMonth = () => {
-    setViewDate(new Date(year, month - 1, 1));
-  };
-
-  const handleNextMonth = () => {
-    setViewDate(new Date(year, month + 1, 1));
-  };
-
-  const handleSelectDay = (d: number) => {
-    const selectedMonth = (month + 1).toString().padStart(2, '0');
-    const selectedDay = d.toString().padStart(2, '0');
-    setSessionDate(`${year}-${selectedMonth}-${selectedDay}`);
-    setIsDatePickerOpen(false);
-  };
-
-  const handleToday = () => {
-    const today = new Date();
-    const iso = formatYYYYMMDD(today);
-    setSessionDate(iso);
-    setViewDate(today);
-    setIsDatePickerOpen(false);
-  };
+  } = calendarInfo;
 
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
@@ -293,9 +178,7 @@ const AddScheduleModal = ({
                       {/* Current Month Days */}
                       {Array.from({ length: daysInMonth }).map((_, i) => {
                         const d = i + 1;
-                        const monthStr = (month + 1).toString().padStart(2, '0');
-                        const dayStr = d.toString().padStart(2, '0');
-                        const cellISO = `${year}-${monthStr}-${dayStr}`;
+                        const cellISO = formatCalendarCellISO(year, month, d);
 
                         const isSelected = cellISO === sessionDate;
                         const isToday = cellISO === todayISO;

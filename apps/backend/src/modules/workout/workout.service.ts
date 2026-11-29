@@ -8,10 +8,100 @@ import type {
   MealPlanAssigned,
 } from '@repo/types';
 
+const EXERCISE_CACHE_TTL_MS = 60_000;
+const EXERCISE_CACHE_MAX_ENTRIES = 200;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const WORKOUT_SCHEDULE_SELECT = {
+  title: true,
+  note: true,
+  exercises: {
+    select: {
+      id: true,
+      exerciseLibraryId: true,
+      sets: true,
+      reps: true,
+      weight: true,
+      exercise: {
+        select: {
+          name: true,
+          category: true,
+          force: true,
+          level: true,
+          mechanic: true,
+          equipment: true,
+          primaryMuscles: true,
+          secondaryMuscles: true,
+          instructions: true,
+          setupImageUrl: true,
+          startImageUrl: true,
+        },
+      },
+    },
+  },
+} as const;
+
 @Injectable()
 export class WorkoutService {
   private readonly logger = new Logger(WorkoutService.name);
+  private readonly exerciseListCache = new Map<
+    string,
+    CacheEntry<ExercisePaginatedResponse>
+  >();
+  private readonly exerciseDetailCache = new Map<
+    string,
+    CacheEntry<ExerciseDetailResponse>
+  >();
+
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Clears exercise library caches after admin catalog mutations. */
+  invalidateExerciseCache(): void {
+    this.exerciseListCache.clear();
+    this.exerciseDetailCache.clear();
+  }
+
+  private getCached<T>(
+    cache: Map<string, CacheEntry<T>>,
+    key: string,
+  ): T | null {
+    const entry = cache.get(key);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      cache.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  private setCached<T>(
+    cache: Map<string, CacheEntry<T>>,
+    key: string,
+    value: T,
+  ): void {
+    if (cache.size >= EXERCISE_CACHE_MAX_ENTRIES) {
+      const now = Date.now();
+      for (const [k, entry] of cache) {
+        if (now >= entry.expiresAt) {
+          cache.delete(k);
+        }
+      }
+      if (cache.size >= EXERCISE_CACHE_MAX_ENTRIES) {
+        const oldest = cache.keys().next();
+        if (!oldest.done) {
+          cache.delete(oldest.value);
+        }
+      }
+    }
+    cache.set(key, {
+      value,
+      expiresAt: Date.now() + EXERCISE_CACHE_TTL_MS,
+    });
+  }
 
   private normalizeExerciseRow(
     row: Record<string, unknown>,
@@ -86,6 +176,13 @@ export class WorkoutService {
   ): Promise<ExercisePaginatedResponse> {
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.max(1, Number(limit) || 10);
+    const trimmedSearch = search?.trim() ?? '';
+    const cacheKey = `${category ?? ''}|${muscle ?? ''}|${trimmedSearch.toLowerCase()}|${pageNum}|${limitNum}`;
+
+    const cached = this.getCached(this.exerciseListCache, cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     // 1. Try standard Prisma query first (when columns match schema)
     try {
@@ -133,9 +230,9 @@ export class WorkoutService {
         };
       }
 
-      if (search && search.trim() !== '') {
+      if (trimmedSearch !== '') {
         where.name = {
-          contains: search.trim(),
+          contains: trimmedSearch,
           mode: 'insensitive',
         };
       }
@@ -151,13 +248,15 @@ export class WorkoutService {
       ]);
 
       const totalPages = Math.ceil(total / limitNum) || 1;
-      return {
+      const result: ExercisePaginatedResponse = {
         data: exercises,
         total,
         page: pageNum,
         limit: limitNum,
         totalPages,
       };
+      this.setCached(this.exerciseListCache, cacheKey, result);
+      return result;
     } catch (err) {
       this.logger.error('Exercise library query failed:', err);
       return {
@@ -176,30 +275,32 @@ export class WorkoutService {
       throw new NotFoundException('Không tìm thấy bài tập');
     }
 
+    const cached = this.getCached(this.exerciseDetailCache, clean);
+    if (cached) {
+      return cached;
+    }
+
     let exercise: ExerciseItem | null =
       await this.prisma.exerciseLibrary.findUnique({
         where: { id: clean },
       });
 
     if (!exercise) {
-      const scheduled = await this.prisma.scheduleExercise.findUnique({
-        where: { id: clean },
-        include: { exercise: true },
-      });
-      if (scheduled?.exercise) {
-        exercise = scheduled.exercise;
-      }
-    }
-
-    if (!exercise) {
-      exercise = await this.prisma.exerciseLibrary.findFirst({
-        where: {
-          name: {
-            equals: clean,
-            mode: 'insensitive',
+      const [scheduled, byName] = await Promise.all([
+        this.prisma.scheduleExercise.findUnique({
+          where: { id: clean },
+          select: { exercise: true },
+        }),
+        this.prisma.exerciseLibrary.findFirst({
+          where: {
+            name: {
+              equals: clean,
+              mode: 'insensitive',
+            },
           },
-        },
-      });
+        }),
+      ]);
+      exercise = scheduled?.exercise ?? byName ?? null;
     }
 
     if (!exercise) {
@@ -241,21 +342,24 @@ export class WorkoutService {
       });
     }
 
-    return {
+    const detail: ExerciseDetailResponse = {
       exercise,
       similarExercises,
     };
+    this.setCached(this.exerciseDetailCache, clean, detail);
+    return detail;
   }
 
   async getAssignedMealPlan(userId: string): Promise<MealPlanAssigned | null> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: {
+      select: {
+        tdee: true,
         studentProfiles: {
-          include: {
+          take: 1,
+          select: {
             trainer: {
               select: {
-                id: true,
                 fullName: true,
                 avatarUrl: true,
               },
@@ -265,6 +369,10 @@ export class WorkoutService {
         nutritionTargets: {
           orderBy: { effectiveDate: 'desc' },
           take: 5,
+          select: {
+            targetCalo: true,
+            prescribedMealPlan: true,
+          },
         },
       },
     });
@@ -402,12 +510,15 @@ export class WorkoutService {
   async getAssignedWorkoutPlan(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: {
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
         studentProfiles: {
-          include: {
+          take: 1,
+          select: {
             trainer: {
               select: {
-                id: true,
                 fullName: true,
                 avatarUrl: true,
               },
@@ -417,18 +528,13 @@ export class WorkoutService {
         workoutSchedules: {
           orderBy: { scheduledDate: 'desc' },
           take: 5,
-          include: {
-            exercises: {
-              include: {
-                exercise: true,
-              },
-            },
-          },
+          select: WORKOUT_SCHEDULE_SELECT,
         },
       },
     });
 
-    let trainer = user?.studentProfiles?.[0]?.trainer;
+    let trainer: { fullName: string; avatarUrl: string | null } | undefined =
+      user?.studentProfiles?.[0]?.trainer;
     let targetSchedule:
       NonNullable<typeof user>['workoutSchedules'][0] | null | undefined =
       user?.workoutSchedules?.find(
@@ -459,13 +565,7 @@ export class WorkoutService {
           ],
         },
         orderBy: { scheduledDate: 'desc' },
-        include: {
-          exercises: {
-            include: {
-              exercise: true,
-            },
-          },
-        },
+        select: WORKOUT_SCHEDULE_SELECT,
       });
     }
 

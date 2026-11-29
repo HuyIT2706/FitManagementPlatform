@@ -3,7 +3,6 @@
 import { useState, useEffect} from 'react';
 import Header from '../../components/ui/Header';
 import BottomNavBar from '../../components/navigation/BottomNavBar';
-import AppLoading from '../../components/ui/AppLoading';
 import type { MonthCell } from '../../interface';
 import { formatYYYYMMDD, isSameDay } from '../../utils/date';
 import { useCurrentUser, useDailyNutrition } from '../../hooks/swr';
@@ -15,11 +14,13 @@ import HistoryMonthCalendar from './components/HistoryMonthCalendar';
 import HistoryNutritionDetails from './components/HistoryNutritionDetails';
 
 const HistoryPage = () => {
+  const [mounted, setMounted] = useState(false);
   const { data: userData, isLoading: userLoading } = useCurrentUser();
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [currentMonth, setCurrentMonth] = useState<Date>(() => new Date());
 
   useEffect(() => {
+    setMounted(true);
     const token = localStorage.getItem('jwt_token');
     if (!token) {
       window.location.href = '/login';
@@ -65,8 +66,74 @@ const HistoryPage = () => {
     performLogout();
   };
 
-  if (userLoading && !userData) {
-    return <AppLoading fullScreen size="lg" message="Đang tải lịch sử & báo cáo..." />;
+  if (!mounted || (userLoading && !userData)) {
+    return (
+      <div className="min-h-screen bg-background pb-32 text-on-surface">
+        <Header userData={mounted ? userData : null} onLogout={handleLogout} />
+
+        <main className="max-w-7xl mx-auto px-container-padding mt-4 md:mt-8 space-y-gutter animate-pulse">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-gutter">
+            {/* Streak Hero Card Skeleton */}
+            <div className="md:col-span-8 h-72 rounded-3xl bg-surface-container/50 border border-white/5 p-6 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="h-4 w-36 rounded bg-white/10" />
+                <div className="h-10 w-52 rounded bg-white/15" />
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="h-20 rounded-2xl bg-white/5 border border-white/5" />
+                ))}
+              </div>
+            </div>
+
+            {/* Month Calendar Grid Skeleton */}
+            <div className="md:col-span-4 h-72 rounded-3xl bg-surface-container/40 border border-white/5 p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <div className="h-5 w-28 rounded bg-white/10" />
+                <div className="flex gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-white/10" />
+                  <div className="w-7 h-7 rounded-lg bg-white/10" />
+                </div>
+              </div>
+              <div className="grid grid-cols-7 gap-2">
+                {Array.from({ length: 28 }).map((_, i) => (
+                  <div key={i} className="h-7 rounded-lg bg-white/5" />
+                ))}
+              </div>
+            </div>
+
+            {/* Daily Nutrition Details & Meal Cards Skeleton */}
+            <div className="md:col-span-12 space-y-4">
+              <div className="h-28 rounded-3xl bg-surface-container/40 border border-white/5 p-5 flex items-center justify-between gap-4">
+                <div className="space-y-2">
+                  <div className="h-5 w-48 rounded bg-white/10" />
+                  <div className="h-3.5 w-36 rounded bg-white/5" />
+                </div>
+                <div className="h-8 w-32 rounded-full bg-white/10" />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-40 rounded-2xl bg-surface-container/30 border border-white/5 p-5 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="h-4 w-24 rounded bg-white/10" />
+                      <div className="w-8 h-8 rounded-lg bg-white/5" />
+                    </div>
+                    <div className="h-6 w-20 rounded bg-white/15" />
+                    <div className="h-3 w-28 rounded bg-white/5" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <BottomNavBar activeTab="history" />
+      </div>
+    );
   }
 
   // Generate Month Calendar Grid

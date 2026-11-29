@@ -8,7 +8,6 @@ import {
   Dumbbell,
   UserCheck,
 } from "lucide-react";
-import LogoApp from "../../assets/imgs/logoApp.jpg";
 import type { AccessDeniedProps } from "../../interface";
 import { performLogout } from "../../utils/logout";
 
@@ -82,8 +81,10 @@ const AccessDenied = ({
         <div className="flex items-center justify-center gap-3">
           <div className="w-14 h-14 rounded-4xl overflow-hidden border border-white/15 bg-white/5 flex items-center justify-center shadow-[0_0_20px_rgba(244,63,94,0.2)] shrink-0">
             <Image
-              src={LogoApp}
+              src="/logoApp.jpg"
               alt="NutriCore Logo"
+              width={56}
+              height={56}
               className="w-full h-full object-cover"
               priority
             />

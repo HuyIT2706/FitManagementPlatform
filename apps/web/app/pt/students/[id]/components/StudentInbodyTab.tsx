@@ -1,8 +1,60 @@
 'use client';
 
-import TransformationJourneySlider from '../../../../profile/components/TransformationJourneySlider';
-import InBodyStockChart from './InBodyStockChart';
+import dynamic from 'next/dynamic';
 import type { StudentInbodyTabProps } from '../../../../../interface';
+
+const TransformationJourneySlider = dynamic(
+  () => import('../../../../profile/components/TransformationJourneySlider'),
+  {
+    ssr: false,
+    loading: () => (
+      <section className="bento-card rounded-2xl p-4 sm:p-6 md:p-8 flex flex-col gap-4 border border-outline-variant/30 animate-pulse">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div className="space-y-2">
+            <div className="h-6 w-48 rounded-lg bg-slate-200 dark:bg-white/10" />
+            <div className="h-4 w-56 rounded-full bg-slate-200/80 dark:bg-white/5" />
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-28 rounded-lg bg-slate-200 dark:bg-white/10" />
+            <div className="h-8 w-24 rounded-lg bg-slate-200 dark:bg-white/10" />
+          </div>
+        </div>
+        <div className="w-full h-[440px] sm:h-[520px] md:h-[580px] lg:h-[620px] rounded-2xl bg-slate-200/70 dark:bg-white/5 border border-slate-200/60 dark:border-white/10" />
+        <div className="flex justify-between items-center">
+          <div className="h-3.5 w-60 rounded bg-slate-200/80 dark:bg-white/5" />
+          <div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-white/10" />
+        </div>
+      </section>
+    ),
+  },
+);
+
+const InBodyStockChart = dynamic(() => import('./InBodyStockChart'), {
+  ssr: false,
+  loading: () => (
+    <div className="space-y-4 sm:space-y-5 animate-pulse">
+      <section className="bg-white dark:bg-[#141b17] rounded-3xl border border-slate-200/80 dark:border-white/10 p-5 shadow-xs">
+        <div className="grid grid-cols-3 divide-x divide-slate-100 dark:divide-white/10 text-center">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="px-2 flex flex-col items-center gap-2">
+              <div className="h-4 w-16 rounded bg-slate-200 dark:bg-white/10" />
+              <div className="h-7 w-14 rounded bg-slate-200 dark:bg-white/10" />
+            </div>
+          ))}
+        </div>
+      </section>
+      <div className="flex justify-center py-0.5">
+        <div className="h-6 w-52 rounded bg-slate-200 dark:bg-white/10" />
+      </div>
+      <div className="flex justify-center">
+        <div className="h-10 w-72 rounded-2xl bg-slate-200 dark:bg-white/10" />
+      </div>
+      <section className="bg-white dark:bg-[#141b17] rounded-3xl border border-slate-200/80 dark:border-white/10 p-5 pt-6 pb-7 shadow-xs">
+        <div className="w-full h-[220px] rounded-2xl bg-slate-100 dark:bg-white/5" />
+      </section>
+    </div>
+  ),
+});
 
 const StudentInbodyTab = ({
   studentId,

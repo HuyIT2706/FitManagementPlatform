@@ -2,6 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { NutritionService } from './nutrition.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { FoodCatalogService } from './services/food-catalog.service';
+import { MealLogService } from './services/meal-log.service';
+import { SmartParseService } from './services/smart-parse.service';
+import { MealPlannerService } from './services/meal-planner.service';
 
 describe('NutritionService - Core Business Logic', () => {
   let service: NutritionService;
@@ -121,6 +125,10 @@ describe('NutritionService - Core Business Logic', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         NutritionService,
+        FoodCatalogService,
+        MealLogService,
+        SmartParseService,
+        MealPlannerService,
         {
           provide: PrismaService,
           useValue: prismaMock,
@@ -400,6 +408,92 @@ describe('NutritionService - Core Business Logic', () => {
           logDate: tomorrow.toISOString(),
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('Catalog caching, batched logMeal & parallel smartParse', () => {
+    it('caches static searchFoods results and invalidates cache on createFood', async () => {
+      await service.searchFoods('', 1, 8);
+      await service.searchFoods('', 1, 8);
+      expect(prismaMock.foodLibrary.findMany).toHaveBeenCalledTimes(1);
+
+      prismaMock.foodLibrary.create.mockResolvedValueOnce({
+        id: 'food-new',
+        name: 'Khoai lang nướng',
+        caloriesPer100g: 90,
+        proteinPer100g: 2,
+        carbsPer100g: 21,
+        fatPer100g: 0.1,
+      });
+
+      await service.createFood({
+        name: 'Khoai lang nướng',
+        caloriesPer100g: 90,
+        proteinPer100g: 2,
+        carbsPer100g: 21,
+        fatPer100g: 0.1,
+      });
+
+      await service.searchFoods('', 1, 8);
+      expect(prismaMock.foodLibrary.findMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('batches food lookups in logMeal and preserves sequential NotFoundException order', async () => {
+      prismaMock.foodLibrary.findMany.mockResolvedValueOnce([
+        mockFoods[0],
+        mockFoods[1],
+      ]);
+
+      await service.logMeal('user-1', {
+        mealName: 'LUNCH',
+        items: [
+          { foodId: 'food-chicken', weightInGram: 200 },
+          { foodId: 'food-rice', weightInGram: 100 },
+        ],
+      });
+
+      expect(prismaMock.foodLibrary.findMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.mealLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            totalCalories: 390,
+            totalProtein: 58.7,
+            totalCarbs: 28,
+            totalFat: 4.3,
+          }),
+        }),
+      );
+
+      prismaMock.foodLibrary.findMany.mockResolvedValueOnce([mockFoods[0]]);
+      await expect(
+        service.logMeal('user-1', {
+          mealName: 'LUNCH',
+          items: [
+            { foodId: 'food-chicken', weightInGram: 100 },
+            { foodId: 'missing-1', weightInGram: 100 },
+            { foodId: 'missing-2', weightInGram: 100 },
+          ],
+        }),
+      ).rejects.toThrow('Không tìm thấy thực phẩm với ID: missing-1');
+    });
+
+    it('preserves deterministic item ordering when matching multiple foods in parallel', async () => {
+      prismaMock.foodLibrary.findMany
+        .mockResolvedValueOnce([mockFoods[1]])
+        .mockResolvedValueOnce([mockFoods[0]]);
+
+      const result = await service.smartParseFoodInput(
+        '150g cơm trắng, 200g ức gà',
+      );
+
+      expect(result.parsedCount).toBe(2);
+      expect(result.items.map((g) => g.query)).toEqual(['cơm trắng', 'ức gà']);
+      expect(result.items[0].matchedFoods[0].id).toBe('food-rice');
+      expect(result.items[1].matchedFoods[0].id).toBe('food-chicken');
+      expect(result.allFoods.map((f) => f.id)).toEqual([
+        'food-rice',
+        'food-chicken',
+      ]);
     });
   });
 });

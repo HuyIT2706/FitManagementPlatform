@@ -36,14 +36,6 @@ export interface PtScheduleListProps {
   onCheckInSession: (sessionId: string) => void;
 }
 
-export interface PtPendingMealsProps {
-  meals?: PTDashboardData['pendingMeals'];
-  approvedMeals: Record<string, boolean>;
-  feedbackTexts: Record<string, string>;
-  onFeedbackTextChange: (mealId: string, text: string) => void;
-  onApproveMeal: (mealId: string) => void;
-}
-
 export interface PtStudentRosterQuickProps {
   students?: PTDashboardData['students'];
 }

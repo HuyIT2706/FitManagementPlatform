@@ -37,6 +37,36 @@ export interface ExerciseDetailResponse {
   similarExercises: ExerciseItem[];
 }
 
+export interface AssignedWorkoutExerciseItem {
+  id: string;
+  exerciseLibraryId?: string;
+  name: string;
+  category?: string | null;
+  force?: string | null;
+  level?: string | null;
+  mechanic?: string | null;
+  equipment?: string | null;
+  primaryMuscles?: string[];
+  secondaryMuscles?: string[];
+  sets: number;
+  reps: number;
+  weightInKg: number;
+  instructions?: string[];
+  setupImageUrl?: string | null;
+  startImageUrl?: string | null;
+  imageUrl?: string | null;
+  dayOfWeek?: string;
+}
+
+export interface AssignedWorkoutPlanData {
+  coachName: string;
+  coachAvatar?: string;
+  scheduleTitle: string;
+  note: string;
+  exercisesCount: number;
+  exercises: AssignedWorkoutExerciseItem[];
+}
+
 export interface MealPlanAssigned {
   coachName: string;
   coachAvatar?: string;

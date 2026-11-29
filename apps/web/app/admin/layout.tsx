@@ -4,7 +4,6 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import Image from 'next/image';
-import LogoApp from '../../assets/imgs/logoApp.jpg';
 import {
   LogOut,
   Sun,
@@ -92,8 +91,10 @@ const AdminLayout = ({
         >
           <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl overflow-hidden border border-slate-200 dark:border-white/15 bg-white/5 flex items-center justify-center shadow-xs dark:shadow-[0_0_15px_rgba(16,185,129,0.15)] shrink-0 group-hover:scale-105 transition-transform">
             <Image
-              src={LogoApp}
+              src="/logoApp.jpg"
               alt="NutriCore Logo"
+              width={40}
+              height={40}
               className="w-full h-full object-cover"
               priority
             />

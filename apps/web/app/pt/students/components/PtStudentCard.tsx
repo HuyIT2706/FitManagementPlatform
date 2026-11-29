@@ -3,6 +3,7 @@
 
 import Link from 'next/link';
 import { getAvatarUrl } from '../../../../utils/avatar';
+import { prefetchPtStudentDetail } from '../../../../hooks/swr';
 import type { PtStudentCardProps } from '../../../../interface';
 
 const PtStudentCard = ({ student }: PtStudentCardProps) => {
@@ -33,6 +34,8 @@ const PtStudentCard = ({ student }: PtStudentCardProps) => {
       <div className="pt-2.5 sm:pt-3 border-t border-slate-200 dark:border-white/5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
         <Link
           href={`/pt/students/${student.id}`}
+          onMouseEnter={() => prefetchPtStudentDetail(student.id)}
+          onFocus={() => prefetchPtStudentDetail(student.id)}
           className="flex-1 min-w-[150px] bg-primary/10 text-primary-dark dark:text-primary hover:bg-primary/20 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border border-primary/20 text-center"
         >
           Tiến trình và chỉ số 

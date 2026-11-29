@@ -18,7 +18,6 @@ import {
   User,
   Briefcase,
 } from 'lucide-react';
-import LogoApp from '../../assets/imgs/logoApp.jpg';
 import type { PtPendingApprovalProps, UserDataHome } from '../../interface';
 import { performLogout } from '../../utils/logout';
 import { getAvatarUrl } from '../../utils/avatar';
@@ -238,8 +237,10 @@ const PtPendingApproval = ({
         <div className="flex flex-col items-center justify-center gap-2.5 sm:gap-3">
           <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl sm:rounded-3xl overflow-hidden border border-white/15 bg-white/5 flex items-center justify-center shadow-lg shrink-0">
             <Image
-              src={LogoApp}
+              src="/logoApp.jpg"
               alt="NutriCore Logo"
+              width={64}
+              height={64}
               className="w-full h-full object-cover"
               priority
             />

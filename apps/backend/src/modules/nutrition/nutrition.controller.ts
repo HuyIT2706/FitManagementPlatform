@@ -62,17 +62,17 @@ export class NutritionController {
     return this.nutritionService.createFood(dto);
   }
 
-  // Strict rate limit on AI text parsing: max 10 requests / minute
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  // AI rate limit: 10 requests / minute per IP via named 'ai' throttler bucket
+  @Throttle({ ai: { limit: 10, ttl: 60000 } })
   @Post('smart-parse')
   async smartParseFood(@Body() dto: SmartParseFoodDto) {
     return this.nutritionService.smartParseFoodInput(dto.text);
   }
 
-  // Rate limit: max 5 image analyses per minute
-  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  // AI rate limit: 10 image analyses per minute per IP via named 'ai' throttler bucket
+  @Throttle({ ai: { limit: 10, ttl: 60000 } })
   @Post('smart-image-parse')
-  async smartImageParse(@Body() dto: SmartParseFoodImageDto) {
+  async smartParseFoodImage(@Body() dto: SmartParseFoodImageDto) {
     return this.nutritionService.smartParseFoodImage(dto.imageBase64);
   }
 
@@ -111,6 +111,8 @@ export class NutritionController {
     return this.nutritionService.getDailyNutrition(req.user.sub, date);
   }
 
+  // AI rate limit: 10 meal-plan generations per minute per IP via named 'ai' throttler bucket
+  @Throttle({ ai: { limit: 10, ttl: 60000 } })
   @Post('generate-meal-plan')
   async generateMealPlan(
     @Request() req: RequestWithUser,

@@ -2,12 +2,18 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { BookOpen, Dumbbell, History, User, Plus } from "lucide-react";
 import type { BottomNavBarProps } from "../../interface";
-import { QuickActionBottomSheet } from "./ModelBottomTab";
+
+const QuickActionBottomSheet = dynamic(
+  () => import("./ModelBottomTab").then((m) => m.QuickActionBottomSheet),
+  { ssr: false, loading: () => null },
+);
 
 const BottomNavBar = ({ activeTab }: BottomNavBarProps) => {
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [hasOpenedSheet, setHasOpenedSheet] = useState(false);
 
   return (
     <>
@@ -39,7 +45,10 @@ const BottomNavBar = ({ activeTab }: BottomNavBarProps) => {
         
         <button
           type="button"
-          onClick={() => setIsSheetOpen(true)}
+          onClick={() => {
+            setHasOpenedSheet(true);
+            setIsSheetOpen(true);
+          }}
           aria-label="Thêm bữa ăn nhanh"
           className="w-14 h-14 shrink-0 rounded-full bg-primary text-white flex items-center justify-center shadow-[0_0_15px_rgba(102,200,28,0.4)] active:scale-95 transition-transform cursor-pointer"
         >
@@ -47,10 +56,12 @@ const BottomNavBar = ({ activeTab }: BottomNavBarProps) => {
         </button>
       </div>
 
-      <QuickActionBottomSheet
-        isOpen={isSheetOpen}
-        onClose={() => setIsSheetOpen(false)}
-      />
+      {hasOpenedSheet && (
+        <QuickActionBottomSheet
+          isOpen={isSheetOpen}
+          onClose={() => setIsSheetOpen(false)}
+        />
+      )}
       {/* Add space for fixed bottom nav on mobile */}
       <div className="h-32 md:hidden"></div>
     </>

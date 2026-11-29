@@ -11,6 +11,7 @@ import type { PtProfileCardProps } from '../../../../interface';
 
 const EditPtProfileModal = dynamic(() => import('./EditPtProfileModal'), {
   ssr: false,
+  loading: () => null,
 });
 
 const PtProfileCard = ({

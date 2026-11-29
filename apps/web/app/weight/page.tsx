@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
+import { ModalLoadingOverlay } from '@repo/ui';
 import { useCurrentUser, useBodyMetrics } from '../../hooks/swr';
 import apiClient from '../../api/axios';
 import toast from '../../utils/toast';
@@ -15,9 +17,40 @@ import WeightHeader from './components/WeightHeader';
 import WeightSummaryCard from './components/WeightSummaryCard';
 import WeightStatusBanner from './components/WeightStatusBanner';
 import WeightTimeRangeFilter from './components/WeightTimeRangeFilter';
-import WeightChartCard from './components/WeightChartCard';
 import WeightHistoryList from './components/WeightHistoryList';
-import WeightEditModal from './components/WeightEditModal';
+
+const WeightChartCard = dynamic(
+  () => import('./components/WeightChartCard').then((mod) => mod.WeightChartCard),
+  {
+    ssr: false,
+    loading: () => (
+      <section className="bg-white dark:bg-[#141b17] rounded-3xl border border-slate-200/80 dark:border-white/10 p-5 pt-6 pb-7 shadow-xs animate-pulse">
+        <div className="flex gap-3">
+          <div className="w-10 h-[220px] flex flex-col justify-between py-1 shrink-0">
+            <div className="h-3 w-7 rounded bg-slate-200 dark:bg-white/10" />
+            <div className="h-3 w-7 rounded bg-slate-200 dark:bg-white/10" />
+            <div className="h-3 w-7 rounded bg-slate-200 dark:bg-white/10" />
+            <div className="h-3 w-7 rounded bg-slate-200 dark:bg-white/10" />
+          </div>
+          <div className="flex-1 h-[220px] rounded-2xl bg-slate-100 dark:bg-white/5" />
+        </div>
+      </section>
+    ),
+  },
+);
+
+const WeightEditModal = dynamic(
+  () => import('./components/WeightEditModal').then((mod) => mod.WeightEditModal),
+  {
+    ssr: false,
+    loading: () => (
+      <ModalLoadingOverlay
+        zIndexClassName="z-50"
+        spinnerClassName="border-[#82c91e]"
+      />
+    ),
+  },
+);
 
 export default function WeightTrackingPage() {
   const router = useRouter();
@@ -304,15 +337,17 @@ export default function WeightTrackingPage() {
       </main>
 
       {/* 7. Modal for Adding / Editing Weight */}
-      <WeightEditModal
-        isOpen={editMode !== null}
-        editMode={editMode}
-        weightInput={weightInput}
-        isSaving={isSaving}
-        onWeightInputChange={setWeightInput}
-        onSave={handleSaveModal}
-        onClose={closeEditModal}
-      />
+      {editMode !== null && (
+        <WeightEditModal
+          isOpen={editMode !== null}
+          editMode={editMode}
+          weightInput={weightInput}
+          isSaving={isSaving}
+          onWeightInputChange={setWeightInput}
+          onSave={handleSaveModal}
+          onClose={closeEditModal}
+        />
+      )}
     </div>
   );
 }

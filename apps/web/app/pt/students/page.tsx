@@ -2,9 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import { UserPlus } from 'lucide-react';
-import Header from '../../../components/ui/Header';
-import PTBottomNavBar from '../../../components/navigation/PTBottomNavBar';
-import AppLoading from '../../../components/ui/AppLoading';
 import apiClient from '../../../api/axios';
 import { toast } from '../../../utils/toast';
 
@@ -12,16 +9,14 @@ import dynamic from 'next/dynamic';
 import PtStudentCard from './components/PtStudentCard';
 import PtPendingStudentRequests from '../home/components/PtPendingStudentRequests';
 import type { StudentListItem } from '../../../interface';
-import AccessDenied from '../../../components/ui/AccessDenied';
 import { useCurrentUser, usePtDashboard } from '../../../hooks/swr';
-import { performLogout } from '../../../utils/logout';
-import PtPendingApproval from '../../../components/ui/PtPendingApproval';
 import { getAvatarUrl } from '../../../utils/avatar';
 import { getApiErrorMessage } from '../../../utils/apiError';
 import {
   approvePtStudentRequest,
   rejectPtStudentRequest,
 } from '../../../utils/ptRequests';
+import PtStudentsLoading from './loading';
 
 const PtInviteStudentModal = dynamic(() => import('./components/PtInviteStudentModal'), {
   ssr: false,
@@ -43,10 +38,6 @@ const PTStudentsPage = () => {
   const [totalSessions, setTotalSessions] = useState<number | ''>(12);
   const [sendingInvite, setSendingInvite] = useState(false);
   const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
-
-  const handleLogout = () => {
-    performLogout();
-  };
 
   const handleSendInvite = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,29 +107,11 @@ const PTStudentsPage = () => {
   const loading =
     !mounted ||
     userLoading ||
-    (userData?.role === 'PT' &&
-      userData?.isApprovedPt !== false &&
-      ptLoading &&
-      !ptData);
+    !userData ||
+    (ptLoading && !ptData);
 
   if (loading) {
-    return <AppLoading fullScreen size="lg" message="Đang tải danh sách học viên..." />;
-  }
-
-  if (userData && userData.role !== 'PT') {
-    return (
-      <AccessDenied
-        requiredRole="PT"
-        currentUser={userData}
-        onLogout={handleLogout}
-        title="Không Có Quyền Huấn Luyện Viên"
-        message="Khu vực này dành riêng cho Huấn luyện viên (PT) quản lý học viên và giáo án. Tài khoản của bạn không có quyền truy cập."
-      />
-    );
-  }
-
-  if (userData && userData.role === 'PT' && userData.isApprovedPt === false) {
-    return <PtPendingApproval currentUser={userData} onLogout={handleLogout} />;
+    return <PtStudentsLoading />;
   }
 
   const rawStudents = ptData?.students || [];
@@ -153,67 +126,61 @@ const PTStudentsPage = () => {
   }));
 
   return (
-    <div className="min-h-screen bg-background pb-32 text-on-surface">
-      <Header userData={userData} onLogout={handleLogout} />
-
-      <main className="max-w-7xl mx-auto px-container-padding mt-3 sm:mt-4 md:mt-8 space-y-4 sm:space-y-6">
-        {/* Header Summary & Add Student Action */}
-        <div className="bento-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-8 space-y-3 sm:space-y-4 border border-outline-variant/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold font-headline-md text-on-surface">
-              Danh sách Học viên phụ trách
-            </h1>
-            <p className="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
-              Quản lý danh sách học viên kèm PT, gửi link mời Gmail/QR Code, giao giáo án và thực
-              đơn.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setGeneratedInviteUrl(null);
-              setIsInviteModalOpen(true);
-            }}
-            className="w-full sm:w-auto px-4 sm:px-5 py-2.5 sm:py-3 bg-primary text-dark-slate font-extrabold text-xs rounded-2xl shadow-[0_0_15px_rgba(102,200,28,0.4)] hover:bg-primary/90 transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
-          >
-            <UserPlus size={18} />+ Thêm Học Viên Mới
-          </button>
+    <main className="max-w-7xl mx-auto px-container-padding mt-3 sm:mt-4 md:mt-8 space-y-4 sm:space-y-6">
+      {/* Header Summary & Add Student Action */}
+      <div className="bento-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-8 space-y-3 sm:space-y-4 border border-outline-variant/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold font-headline-md text-on-surface">
+            Danh sách Học viên phụ trách
+          </h1>
+          <p className="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
+            Quản lý danh sách học viên kèm PT, gửi link mời Gmail/QR Code, giao giáo án và thực
+            đơn.
+          </p>
         </div>
 
-        {/* Pending Student Bind Requests (visible immediately when students scan PT QR) */}
-        <PtPendingStudentRequests
-          requests={ptData?.pendingStudentRequests}
-          onApproveRequest={handleApproveStudentRequest}
-          onRejectRequest={handleRejectStudentRequest}
-        />
+        <button
+          type="button"
+          onClick={() => {
+            setGeneratedInviteUrl(null);
+            setIsInviteModalOpen(true);
+          }}
+          className="w-full sm:w-auto px-4 sm:px-5 py-2.5 sm:py-3 bg-primary text-dark-slate font-extrabold text-xs rounded-2xl shadow-[0_0_15px_rgba(102,200,28,0.4)] hover:bg-primary/90 transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
+        >
+          <UserPlus size={18} />+ Thêm Học Viên Mới
+        </button>
+      </div>
 
-        {/* Student Roster Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-          {studentsList.map((student) => (
-            <PtStudentCard key={student.id} student={student} />
-          ))}
-        </div>
+      {/* Pending Student Bind Requests (visible immediately when students scan PT QR) */}
+      <PtPendingStudentRequests
+        requests={ptData?.pendingStudentRequests}
+        onApproveRequest={handleApproveStudentRequest}
+        onRejectRequest={handleRejectStudentRequest}
+      />
 
-        {/* Invite Student Modal */}
-        <PtInviteStudentModal
-          isOpen={isInviteModalOpen}
-          studentEmail={studentEmail}
-          packageName={packageName}
-          totalSessions={totalSessions}
-          sendingInvite={sendingInvite}
-          generatedInviteUrl={generatedInviteUrl}
-          onClose={() => setIsInviteModalOpen(false)}
-          onStudentEmailChange={(email) => setStudentEmail(email)}
-          onPackageNameChange={(pkg) => setPackageName(pkg)}
-          onTotalSessionsChange={(sessions) => setTotalSessions(sessions)}
-          onSendInvite={handleSendInvite}
-          onCopyInviteUrl={handleCopyInviteUrl}
-        />
-      </main>
+      {/* Student Roster Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+        {studentsList.map((student) => (
+          <PtStudentCard key={student.id} student={student} />
+        ))}
+      </div>
 
-      <PTBottomNavBar activeTab="students" />
-    </div>
+      {/* Invite Student Modal */}
+      <PtInviteStudentModal
+        isOpen={isInviteModalOpen}
+        studentEmail={studentEmail}
+        packageName={packageName}
+        totalSessions={totalSessions}
+        sendingInvite={sendingInvite}
+        generatedInviteUrl={generatedInviteUrl}
+        onClose={() => setIsInviteModalOpen(false)}
+        onStudentEmailChange={(email) => setStudentEmail(email)}
+        onPackageNameChange={(pkg) => setPackageName(pkg)}
+        onTotalSessionsChange={(sessions) => setTotalSessions(sessions)}
+        onSendInvite={handleSendInvite}
+        onCopyInviteUrl={handleCopyInviteUrl}
+      />
+    </main>
   );
 };
 

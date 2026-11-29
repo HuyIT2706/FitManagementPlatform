@@ -2,7 +2,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
+import { ModalLoadingOverlay } from '@repo/ui';
 import {
   Check,
   ChevronRight,
@@ -13,7 +15,6 @@ import {
 } from 'lucide-react';
 import Header from '../../components/ui/Header';
 import BottomNavBar from '../../components/navigation/BottomNavBar';
-import AppLoading from '../../components/ui/AppLoading';
 import type { ExerciseItem } from '../../interface';
 import {
   useAssignedMealPlan,
@@ -45,8 +46,32 @@ import TrainingVipBanner from './components/TrainingVipBanner';
 import ExerciseLibraryGrid from './components/ExerciseLibraryGrid';
 import AssignedMealPlanCard from './components/AssignedMealPlanCard';
 import AssignedWorkoutPlanCard from './components/AssignedWorkoutPlanCard';
-import SmartMealPlannerModal from '../../components/nutrition/SmartMealPlannerModal';
-import LogBurnedCaloriesModal from '../../components/nutrition/LogBurnedCaloriesModal';
+
+const SmartMealPlannerModal = dynamic(
+  () => import('../../components/nutrition/SmartMealPlannerModal'),
+  {
+    ssr: false,
+    loading: () => (
+      <ModalLoadingOverlay
+        zIndexClassName="z-[100]"
+        spinnerClassName="border-emerald-500"
+      />
+    ),
+  },
+);
+
+const LogBurnedCaloriesModal = dynamic(
+  () => import('../../components/nutrition/LogBurnedCaloriesModal'),
+  {
+    ssr: false,
+    loading: () => (
+      <ModalLoadingOverlay
+        zIndexClassName="z-[70]"
+        spinnerClassName="border-orange-500"
+      />
+    ),
+  },
+);
 
 type ExerciseWithPlan = ExerciseItem & {
   assignedSets?: number;
@@ -55,6 +80,7 @@ type ExerciseWithPlan = ExerciseItem & {
 
 export default function TrainingPage() {
   const router = useRouter();
+  const [mounted, setMounted] = useState(false);
   const { data: userData, isLoading: userLoading } = useCurrentUser();
   const { data: assignedMealPlan, mutate: mutateAssignedMealPlan } =
     useAssignedMealPlan();
@@ -84,6 +110,7 @@ export default function TrainingPage() {
   const [isBurnModalOpen, setIsBurnModalOpen] = useState(false);
 
   useEffect(() => {
+    setMounted(true);
     const token =
       typeof window !== 'undefined' ? localStorage.getItem('jwt_token') : null;
     if (!token) {
@@ -251,8 +278,85 @@ export default function TrainingPage() {
     performLogout();
   };
 
-  if (userLoading && !userData) {
-    return <AppLoading fullScreen message="Đang tải dữ liệu tập luyện..." />;
+  if (!mounted || (userLoading && !userData)) {
+    return (
+      <div className="min-h-screen bg-background text-on-surface pb-32">
+        <Header userData={mounted ? userData : null} onLogout={handleLogout} />
+
+        <main className="max-w-7xl mx-auto px-container-padding md:mt-8 space-y-6 pt-4 animate-pulse">
+          {/* VIP Coach / Training Banner Skeleton */}
+          <div className="h-32 rounded-3xl bg-surface-container/50 border border-white/5 p-6 flex items-center justify-between gap-4">
+            <div className="space-y-3 flex-1">
+              <div className="h-4 w-36 rounded bg-white/10" />
+              <div className="h-7 w-64 max-w-full rounded bg-white/15" />
+              <div className="h-3 w-48 max-w-full rounded bg-white/5" />
+            </div>
+            <div className="hidden sm:block w-28 h-10 rounded-full bg-white/10 shrink-0" />
+          </div>
+
+          {/* Daily Burned Calories Strip Skeleton */}
+          <div className="h-20 rounded-3xl bg-surface-container/40 border border-white/5 p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-white/10" />
+              <div className="space-y-2">
+                <div className="h-4 w-44 rounded bg-white/10" />
+                <div className="h-3 w-56 rounded bg-white/5" />
+              </div>
+            </div>
+            <div className="h-9 w-32 rounded-full bg-white/10 shrink-0" />
+          </div>
+
+          {/* Assigned Workout & Meal Plan Cards Skeleton */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-44 rounded-3xl bg-surface-container/40 border border-white/5 p-5 flex flex-col justify-between"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="h-5 w-40 rounded bg-white/10" />
+                  <div className="w-9 h-9 rounded-xl bg-white/10" />
+                </div>
+                <div className="space-y-2">
+                  <div className="h-4 w-full rounded bg-white/5" />
+                  <div className="h-4 w-3/4 rounded bg-white/5" />
+                </div>
+                <div className="h-8 w-28 rounded-full bg-white/10" />
+              </div>
+            ))}
+          </div>
+
+          {/* Exercise Library Filter + Grid Skeleton */}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex gap-2 overflow-hidden">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="h-9 w-20 rounded-full bg-surface-container/40 border border-white/5" />
+                ))}
+              </div>
+              <div className="h-10 w-full sm:w-64 rounded-2xl bg-surface-container/40 border border-white/5" />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-56 rounded-2xl bg-surface-container/30 border border-white/5 p-4 flex flex-col justify-between"
+                >
+                  <div className="h-28 rounded-xl bg-white/5" />
+                  <div className="space-y-2">
+                    <div className="h-4 w-3/4 rounded bg-white/10" />
+                    <div className="h-3 w-1/2 rounded bg-white/5" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </main>
+
+        <BottomNavBar activeTab="workout" />
+      </div>
+    );
   }
 
   return (
@@ -534,11 +638,13 @@ export default function TrainingPage() {
         />
 
         {/* AI Meal Planner Modal */}
-        <SmartMealPlannerModal
-          isOpen={isAiMealModalOpen}
-          onClose={() => setIsAiMealModalOpen(false)}
-          onApplied={() => mutateAssignedMealPlan()}
-        />
+        {isAiMealModalOpen && (
+          <SmartMealPlannerModal
+            isOpen={isAiMealModalOpen}
+            onClose={() => setIsAiMealModalOpen(false)}
+            onApplied={() => mutateAssignedMealPlan()}
+          />
+        )}
 
         {/* Exercise Library Grid with Muscle Filters & Search */}
         <ExerciseLibraryGrid
@@ -563,13 +669,15 @@ export default function TrainingPage() {
         />
       </main>
 
-      <LogBurnedCaloriesModal
-        isOpen={isBurnModalOpen}
-        onClose={() => setIsBurnModalOpen(false)}
-        selectedDateStr={todayStr}
-        userWeightKg={userData?.weight ?? userData?.initialWeight}
-        onSaved={() => void mutateDailyNutrition()}
-      />
+      {isBurnModalOpen && (
+        <LogBurnedCaloriesModal
+          isOpen={isBurnModalOpen}
+          onClose={() => setIsBurnModalOpen(false)}
+          selectedDateStr={todayStr}
+          userWeightKg={userData?.weight ?? userData?.initialWeight}
+          onSaved={() => void mutateDailyNutrition()}
+        />
+      )}
 
       <BottomNavBar activeTab="workout" />
     </div>

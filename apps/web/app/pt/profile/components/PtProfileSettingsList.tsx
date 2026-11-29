@@ -1,10 +1,25 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
+import { ModalLoadingOverlay } from '@repo/ui';
 import { User, Lock, LogOut, ChevronRight, Sun, Moon } from 'lucide-react';
-import ChangePasswordModal from './ChangePasswordModal';
 import { useTheme } from '../../../../context/ThemeContext';
 import type { PtProfileSettingsListProps } from '../../../../interface';
+
+const ChangePasswordModal = dynamic(
+  () => import('../../../../components/common/ChangePasswordModal'),
+  {
+    ssr: false,
+    loading: () => (
+      <ModalLoadingOverlay
+        zIndexClassName="z-[9999]"
+        spinnerClassName="border-primary"
+        backdropClassName="bg-black/60 backdrop-blur-xs"
+      />
+    ),
+  },
+);
 
 const PtProfileSettingsList = ({
   onLogout,
@@ -91,10 +106,13 @@ const PtProfileSettingsList = ({
       </div>
 
       {/* Floating Change Password Modal */}
-      <ChangePasswordModal
-        isOpen={isPasswordModalOpen}
-        onClose={() => setIsPasswordModalOpen(false)}
-      />
+      {isPasswordModalOpen && (
+        <ChangePasswordModal
+          variant="pt"
+          isOpen={isPasswordModalOpen}
+          onClose={() => setIsPasswordModalOpen(false)}
+        />
+      )}
     </>
   );
 };

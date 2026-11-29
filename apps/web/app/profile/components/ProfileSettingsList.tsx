@@ -1,11 +1,28 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
+import { ModalLoadingOverlay } from '@repo/ui';
 import { KeyRound, Bell, LogOut, ChevronRight, User, HeartPulse, X, Sun, Moon } from 'lucide-react';
-import ChangePasswordModal from './ChangePasswordModal';
-import NotificationSettingsModal from './NotificationSettingsModal';
 import { useTheme } from '../../../context/ThemeContext';
 import type { ProfileSettingsListProps } from '../../../interface';
+
+const ModalOverlayLoading = () => (
+  <ModalLoadingOverlay
+    zIndexClassName="z-[200]"
+    spinnerClassName="border-primary"
+  />
+);
+
+const ChangePasswordModal = dynamic(
+  () => import('../../../components/common/ChangePasswordModal'),
+  { ssr: false, loading: ModalOverlayLoading },
+);
+
+const NotificationSettingsModal = dynamic(
+  () => import('./NotificationSettingsModal'),
+  { ssr: false, loading: ModalOverlayLoading },
+);
 
 const ProfileSettingsList = ({
   onLogout,
@@ -274,16 +291,20 @@ const ProfileSettingsList = ({
     )}
 
     {/* Change Password Modal */}
-    <ChangePasswordModal
-      isOpen={isChangePasswordOpen}
-      onClose={() => setIsChangePasswordOpen(false)}
-    />
+    {isChangePasswordOpen && (
+      <ChangePasswordModal
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+      />
+    )}
 
     {/* Notification Settings Modal */}
-    <NotificationSettingsModal
-      isOpen={isNotificationSettingsOpen}
-      onClose={() => setIsNotificationSettingsOpen(false)}
-    />
+    {isNotificationSettingsOpen && (
+      <NotificationSettingsModal
+        isOpen={isNotificationSettingsOpen}
+        onClose={() => setIsNotificationSettingsOpen(false)}
+      />
+    )}
   </>
 );
 };

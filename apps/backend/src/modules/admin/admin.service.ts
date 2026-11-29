@@ -3,10 +3,13 @@ import {
   NotFoundException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Role, type Prisma } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
+import { WorkoutService } from '../workout/workout.service';
+import type { AdminStats } from '@repo/types';
 
 @Injectable()
 export class AdminService {
@@ -15,6 +18,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    @Optional() private readonly workoutService?: WorkoutService,
   ) {}
 
   // 1. PT APPLICATIONS
@@ -27,34 +31,32 @@ export class AdminService {
 
       const applications = await this.prisma.ptApplication.findMany({
         where: whereCondition,
-        include: {
+        select: {
+          id: true,
+          userId: true,
+          experienceYears: true,
+          specialties: true,
+          certificateUrl: true,
+          bio: true,
+          status: true,
+          adminNote: true,
+          createdAt: true,
+          updatedAt: true,
           user: {
             select: {
-              id: true,
               fullName: true,
               email: true,
               phone: true,
               avatarUrl: true,
-              role: true,
-              createdAt: true,
             },
           },
         },
         orderBy: { createdAt: 'desc' },
+        take: 100,
       });
 
       return applications.map((app) => {
-        const userObj = app.user as
-          | {
-              id?: string;
-              fullName?: string;
-              email?: string;
-              phone?: string | null;
-              avatarUrl?: string | null;
-              role?: Role;
-            }
-          | null
-          | undefined;
+        const userObj = app.user;
 
         return {
           id: app.id,
@@ -86,27 +88,32 @@ export class AdminService {
   async approvePtApplication(id: string, adminNote?: string) {
     const app = await this.prisma.ptApplication.findUnique({
       where: { id },
-      include: { user: true },
+      select: {
+        id: true,
+        userId: true,
+        user: { select: { fullName: true } },
+      },
     });
 
     if (!app) {
       throw new NotFoundException('Không tìm thấy đơn đăng ký PT');
     }
 
-    const updatedApp = await this.prisma.ptApplication.update({
-      where: { id },
-      data: {
-        status: 'APPROVED',
-        adminNote: adminNote || 'Đã phê duyệt hồ sơ HLV PT thành công',
-      },
-    });
-
-    await this.prisma.user.update({
-      where: { id: app.userId },
-      data: {
-        role: 'PT',
-      },
-    });
+    const [updatedApp] = await Promise.all([
+      this.prisma.ptApplication.update({
+        where: { id },
+        data: {
+          status: 'APPROVED',
+          adminNote: adminNote || 'Đã phê duyệt hồ sơ HLV PT thành công',
+        },
+      }),
+      this.prisma.user.update({
+        where: { id: app.userId },
+        data: {
+          role: 'PT',
+        },
+      }),
+    ]);
 
     try {
       await this.notificationsService.sendNotification({
@@ -133,7 +140,11 @@ export class AdminService {
   async rejectPtApplication(id: string, adminNote?: string) {
     const app = await this.prisma.ptApplication.findUnique({
       where: { id },
-      include: { user: true },
+      select: {
+        id: true,
+        userId: true,
+        user: { select: { fullName: true } },
+      },
     });
 
     if (!app) {
@@ -172,33 +183,39 @@ export class AdminService {
     };
   }
 
-  async getAdminStats() {
+  async getAdminStats(): Promise<AdminStats> {
     try {
-      const [
-        totalUsers,
-        totalPts,
-        totalAdmins,
-        pendingApps,
-        approvedApps,
-        rejectedApps,
-        totalExercises,
-        totalFoods,
-      ] = await Promise.all([
-        this.prisma.user.count().catch(() => 0),
-        this.prisma.user.count({ where: { role: 'PT' } }).catch(() => 0),
-        this.prisma.user.count({ where: { role: 'ADMIN' } }).catch(() => 0),
-        this.prisma.ptApplication
-          .count({ where: { status: 'PENDING' } })
-          .catch(() => 0),
-        this.prisma.ptApplication
-          .count({ where: { status: 'APPROVED' } })
-          .catch(() => 0),
-        this.prisma.ptApplication
-          .count({ where: { status: 'REJECTED' } })
-          .catch(() => 0),
-        this.prisma.exerciseLibrary.count().catch(() => 0),
-        this.prisma.foodLibrary.count().catch(() => 0),
-      ]);
+      const [roleGroups, appGroups, totalExercises, totalFoods] =
+        await Promise.all([
+          this.prisma.user
+            .groupBy({ by: ['role'], _count: { id: true } })
+            .catch(() => []),
+          this.prisma.ptApplication
+            .groupBy({ by: ['status'], _count: { id: true } })
+            .catch(() => []),
+          this.prisma.exerciseLibrary.count().catch(() => 0),
+          this.prisma.foodLibrary.count().catch(() => 0),
+        ]);
+
+      let totalUsers = 0;
+      let totalPts = 0;
+      let totalAdmins = 0;
+      for (const group of roleGroups) {
+        const count = group._count.id;
+        totalUsers += count;
+        if (group.role === 'PT') totalPts = count;
+        else if (group.role === 'ADMIN') totalAdmins = count;
+      }
+
+      let pendingApps = 0;
+      let approvedApps = 0;
+      let rejectedApps = 0;
+      for (const group of appGroups) {
+        const count = group._count.id;
+        if (group.status === 'PENDING') pendingApps = count;
+        else if (group.status === 'APPROVED') approvedApps = count;
+        else if (group.status === 'REJECTED') rejectedApps = count;
+      }
 
       return {
         totalUsers,
@@ -263,8 +280,8 @@ export class AdminService {
             createdAt: true,
             userPackages: {
               where: { isActive: true },
+              take: 1,
               select: {
-                id: true,
                 totalSessions: true,
                 remainingSessions: true,
                 gymPackage: {
@@ -273,6 +290,7 @@ export class AdminService {
               },
             },
             studentProfiles: {
+              take: 1,
               select: {
                 trainer: {
                   select: { fullName: true },
@@ -327,7 +345,10 @@ export class AdminService {
   }
 
   async updateUserRole(id: string, newRole: Role) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true },
+    });
     if (!user) {
       throw new NotFoundException('Không tìm thấy người dùng');
     }
@@ -351,7 +372,10 @@ export class AdminService {
   }
 
   async deleteUser(id: string) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, fullName: true, email: true },
+    });
     if (!user) {
       throw new NotFoundException('Không tìm thấy người dùng');
     }
@@ -442,6 +466,8 @@ export class AdminService {
       },
     });
 
+    this.workoutService?.invalidateExerciseCache();
+
     return {
       success: true,
       message: `Đã thêm bài tập "${newExercise.name}" vào thư viện thành công!`,
@@ -464,6 +490,7 @@ export class AdminService {
   ) {
     const existing = await this.prisma.exerciseLibrary.findUnique({
       where: { id },
+      select: { id: true, setupImageUrl: true, startImageUrl: true },
     });
     if (!existing) {
       throw new NotFoundException('Không tìm thấy bài tập để cập nhật');
@@ -485,6 +512,8 @@ export class AdminService {
       },
     });
 
+    this.workoutService?.invalidateExerciseCache();
+
     return {
       success: true,
       message: `Đã cập nhật bài tập "${updated.name}" thành công!`,
@@ -495,12 +524,14 @@ export class AdminService {
   async deleteExercise(id: string) {
     const existing = await this.prisma.exerciseLibrary.findUnique({
       where: { id },
+      select: { id: true, name: true },
     });
     if (!existing) {
       throw new NotFoundException('Không tìm thấy bài tập để xóa');
     }
 
     await this.prisma.exerciseLibrary.delete({ where: { id } });
+    this.workoutService?.invalidateExerciseCache();
 
     return {
       success: true,
@@ -596,6 +627,7 @@ export class AdminService {
   ) {
     const existing = await this.prisma.foodLibrary.findUnique({
       where: { id },
+      select: { id: true, imageUrl: true },
     });
     if (!existing) {
       throw new NotFoundException('Không tìm thấy món ăn để cập nhật');
@@ -635,6 +667,7 @@ export class AdminService {
   async deleteFood(id: string) {
     const existing = await this.prisma.foodLibrary.findUnique({
       where: { id },
+      select: { id: true, name: true },
     });
     if (!existing) {
       throw new NotFoundException('Không tìm thấy món ăn để xóa');
@@ -647,169 +680,161 @@ export class AdminService {
       message: `Đã xóa món "${existing.name}" khỏi thư viện thực phẩm!`,
     };
   }
+  private async safeQuery<T>(
+    query: Promise<T>,
+    fallback: T,
+    logContext?: string,
+  ): Promise<T> {
+    try {
+      return await query;
+    } catch (err) {
+      if (logContext) {
+        this.logger.error(`${logContext}:`, err);
+      }
+      return fallback;
+    }
+  }
+
   // 5. ANALYTICS & SYSTEM ACTIVITY REPORT
   async getAnalyticsOverview() {
     try {
+      const [
+        [roleGroups, totalExercises, totalFoods, totalMealLogs, totalWorkouts],
+        [recentUsers, recentApplications, ptUsers, usersWithGoals],
+      ] = await Promise.all([
+        Promise.all([
+          this.safeQuery(
+            this.prisma.user.groupBy({ by: ['role'], _count: { id: true } }),
+            [],
+            'Error fetching overview role counts',
+          ),
+          this.safeQuery(this.prisma.exerciseLibrary.count(), 0),
+          this.safeQuery(this.prisma.foodLibrary.count(), 0),
+          this.safeQuery(this.prisma.mealLog.count(), 0),
+          this.safeQuery(this.prisma.workoutSchedule.count(), 0),
+        ]),
+        Promise.all([
+          this.safeQuery(
+            this.prisma.user.findMany({
+              take: 5,
+              orderBy: { createdAt: 'desc' },
+              select: {
+                id: true,
+                fullName: true,
+                email: true,
+                role: true,
+                avatarUrl: true,
+                createdAt: true,
+              },
+            }),
+            [],
+            'Error fetching recent users',
+          ),
+          this.safeQuery(
+            this.prisma.ptApplication.findMany({
+              take: 5,
+              orderBy: { createdAt: 'desc' },
+              select: {
+                id: true,
+                status: true,
+                createdAt: true,
+                user: {
+                  select: {
+                    fullName: true,
+                    email: true,
+                  },
+                },
+              },
+            }),
+            [],
+            'Error fetching recent applications',
+          ),
+          this.safeQuery(
+            this.prisma.user.findMany({
+              where: { role: 'PT' },
+              take: 10,
+              select: {
+                id: true,
+                fullName: true,
+                email: true,
+                avatarUrl: true,
+                trainerProfiles: {
+                  where: { status: 'APPROVED' },
+                  select: { studentId: true },
+                },
+              },
+            }),
+            [],
+            'Error fetching PT users',
+          ),
+          this.safeQuery(
+            this.prisma.user.groupBy({
+              by: ['goal'],
+              _count: { id: true },
+              where: { NOT: { goal: null } },
+            }),
+            [],
+            'Failed to group users by goal',
+          ),
+        ]),
+      ]);
+
       let totalUsers = 0;
       let totalPts = 0;
       let totalAdmins = 0;
-      let totalExercises = 0;
-      let totalFoods = 0;
-      let totalMealLogs = 0;
-      let totalWorkouts = 0;
-      let recentUsers: Array<{
-        id: string;
-        fullName: string;
-        email: string;
-        role: Role;
-        avatarUrl: string | null;
-        createdAt: Date | string;
-      }> = [];
-      let recentApplications: Array<{
-        id: string;
-        status: string;
-        createdAt: Date | string;
-        user?: { fullName?: string; email?: string } | null;
-      }> = [];
-      let ptUsers: Array<{
-        id: string;
-        fullName: string;
-        email: string;
-        avatarUrl: string | null;
-        trainerProfiles?: Array<{ id: string }>;
-      }> = [];
-
-      try {
-        const [uCount, pCount, aCount, eCount, fCount, mCount, wCount] =
-          await Promise.all([
-            this.prisma.user.count({ where: { role: 'USER' } }).catch(() => 0),
-            this.prisma.user.count({ where: { role: 'PT' } }).catch(() => 0),
-            this.prisma.user.count({ where: { role: 'ADMIN' } }).catch(() => 0),
-            this.prisma.exerciseLibrary.count().catch(() => 0),
-            this.prisma.foodLibrary.count().catch(() => 0),
-            this.prisma.mealLog.count().catch(() => 0),
-            this.prisma.workoutSchedule.count().catch(() => 0),
-          ]);
-        totalUsers = uCount;
-        totalPts = pCount;
-        totalAdmins = aCount;
-        totalExercises = eCount;
-        totalFoods = fCount;
-        totalMealLogs = mCount;
-        totalWorkouts = wCount;
-      } catch (err) {
-        this.logger.error('Error fetching overview counts:', err);
+      for (const group of roleGroups) {
+        if (group.role === 'USER') totalUsers = group._count.id;
+        else if (group.role === 'PT') totalPts = group._count.id;
+        else if (group.role === 'ADMIN') totalAdmins = group._count.id;
       }
 
-      try {
-        recentUsers = await this.prisma.user.findMany({
-          take: 5,
-          orderBy: { createdAt: 'desc' },
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            role: true,
-            avatarUrl: true,
-            createdAt: true,
-          },
-        });
-      } catch (err) {
-        this.logger.error('Error fetching recent users:', err);
+      const goalDistribution = usersWithGoals
+        .filter((g) => Boolean(g.goal))
+        .map((g) => ({
+          goal: g.goal || 'Khác',
+          count: g._count.id,
+        }));
+
+      const allPtStudentIds = Array.from(
+        new Set(
+          ptUsers.flatMap((pt) =>
+            (pt.trainerProfiles ?? []).map((sp) => sp.studentId),
+          ),
+        ),
+      );
+
+      const workoutCountByStudent = new Map<string, number>();
+      if (allPtStudentIds.length > 0) {
+        try {
+          const workoutGroups = await this.prisma.workoutSchedule.groupBy({
+            by: ['studentId'],
+            where: { studentId: { in: allPtStudentIds } },
+            _count: { id: true },
+          });
+          for (const row of workoutGroups) {
+            workoutCountByStudent.set(row.studentId, row._count.id);
+          }
+        } catch (err) {
+          this.logger.error('Error grouping PT student workouts:', err);
+        }
       }
 
-      try {
-        recentApplications = await this.prisma.ptApplication.findMany({
-          take: 5,
-          orderBy: { createdAt: 'desc' },
-          include: {
-            user: {
-              select: {
-                fullName: true,
-                email: true,
-              },
-            },
-          },
-        });
-      } catch (err) {
-        this.logger.error('Error fetching recent applications:', err);
-      }
-
-      try {
-        ptUsers = await this.prisma.user.findMany({
-          where: { role: 'PT' },
-          take: 10,
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            avatarUrl: true,
-            trainerProfiles: {
-              where: { status: 'APPROVED' },
-              select: { id: true },
-            },
-          },
-        });
-      } catch (err) {
-        this.logger.error('Error fetching PT users:', err);
-      }
-      let goalDistribution: { goal: string; count: number }[] = [];
-      try {
-        const usersWithGoals = await this.prisma.user.groupBy({
-          by: ['goal'],
-          _count: { id: true },
-          where: { NOT: { goal: null } },
-        });
-
-        goalDistribution = usersWithGoals
-          .filter((g) => Boolean(g.goal))
-          .map((g) => ({
-            goal: g.goal || 'Khác',
-            count: g._count.id,
-          }));
-      } catch (err) {
-        this.logger.warn('Failed to group users by goal:', err);
-      }
-      let ptPerformance: Array<{
-        ptId: string;
-        fullName: string;
-        email: string;
-        avatarUrl?: string;
-        activeStudentsCount: number;
-        workoutCount: number;
-      }> = [];
-
-      try {
-        ptPerformance = await Promise.all(
-          ptUsers.map(async (pt) => {
-            let workoutCount = 0;
-            try {
-              workoutCount = await this.prisma.workoutSchedule.count({
-                where: {
-                  student: {
-                    studentProfiles: {
-                      some: { trainerId: pt.id, status: 'APPROVED' },
-                    },
-                  },
-                },
-              });
-            } catch {
-              workoutCount = 0;
-            }
-
-            return {
-              ptId: pt.id,
-              fullName: pt.fullName || 'Huấn luyện viên',
-              email: pt.email,
-              avatarUrl: pt.avatarUrl || undefined,
-              activeStudentsCount: pt.trainerProfiles?.length || 0,
-              workoutCount,
-            };
-          }),
+      const ptPerformance = ptUsers.map((pt) => {
+        const profiles = pt.trainerProfiles ?? [];
+        const workoutCount = profiles.reduce(
+          (sum, sp) => sum + (workoutCountByStudent.get(sp.studentId) ?? 0),
+          0,
         );
-      } catch (err) {
-        this.logger.error('Error mapping ptPerformance:', err);
-      }
+
+        return {
+          ptId: pt.id,
+          fullName: pt.fullName || 'Huấn luyện viên',
+          email: pt.email,
+          avatarUrl: pt.avatarUrl || undefined,
+          activeStudentsCount: profiles.length,
+          workoutCount,
+        };
+      });
 
       const safeRecentUsers = recentUsers.map((u) => ({
         ...u,

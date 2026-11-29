@@ -6,6 +6,7 @@ import type { PTStudentSummary } from '@repo/types';
 import type { PtStudentRosterQuickProps } from '../../../../interface';
 
 import { getAvatarUrl } from '../../../../utils/avatar';
+import { prefetchPtStudentDetail } from '../../../../hooks/swr';
 
 const PtStudentRosterQuick = ({ students }: PtStudentRosterQuickProps) => {
   const studentList = students || [];
@@ -52,6 +53,8 @@ const PtStudentRosterQuick = ({ students }: PtStudentRosterQuickProps) => {
               <div className="pt-2 border-t border-slate-200 dark:border-white/5 flex items-center justify-center">
                 <Link
                   href={`/pt/students/${student.id}`}
+                  onMouseEnter={() => prefetchPtStudentDetail(student.id)}
+                  onFocus={() => prefetchPtStudentDetail(student.id)}
                   className="text-primary text-xs font-semibold hover:underline cursor-pointer"
                 >
                   Xem chi tiết

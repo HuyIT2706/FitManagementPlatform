@@ -53,6 +53,17 @@ export interface NutritionTarget {
   effectiveDate?: Date | string;
 }
 
+export interface AssignedPtInfo {
+  id?: string;
+  fullName?: string;
+  avatarUrl?: string | null;
+  phone?: string | null;
+  email?: string;
+  status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  isApproved?: boolean;
+  isPending?: boolean;
+}
+
 export interface UserDataHome extends UserData {
   age?: number;
   height?: number;
@@ -77,16 +88,7 @@ export interface UserDataHome extends UserData {
     muscleMass?: number | null;
     recordedAt?: Date | string;
   }>;
-  assignedPt?: {
-    id?: string;
-    fullName?: string;
-    avatarUrl?: string | null;
-    phone?: string | null;
-    email?: string;
-    status?: 'PENDING' | 'APPROVED' | 'REJECTED';
-    isApproved?: boolean;
-    isPending?: boolean;
-  } | null;
+  assignedPt?: AssignedPtInfo | null;
   activePackage?: {
     id?: string;
     totalSessions?: number;
@@ -98,6 +100,18 @@ export interface UserDataHome extends UserData {
     };
   } | null;
 }
+
+export interface BodyMetricItem {
+  id: string;
+  userId?: string;
+  weight: number;
+  height?: number | null;
+  bodyFat?: number | null;
+  muscleMass?: number | null;
+  recordedAt: string | Date;
+}
+
+export type WeightMetricItem = BodyMetricItem;
 
 export interface ProgressPhotoItem {
   id: string;

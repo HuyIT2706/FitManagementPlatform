@@ -7,39 +7,21 @@ import {
 import * as webpush from 'web-push';
 import { PrismaService } from '../../prisma/prisma.service';
 import { randomUUID } from 'crypto';
+import type {
+  NotificationItem,
+  PushSubscriptionPayload,
+  PushSubscriptionRecord,
+  RealtimeNotificationEvent,
+  UnreadCountRecord,
+} from '@repo/types';
 
-export interface NotificationItem {
-  id: string;
-  userId: string;
-  title: string;
-  message: string;
-  type: string;
-  isRead: boolean;
-  linkUrl?: string | null;
-  createdAt: string;
-}
-
-export interface RealtimeNotificationEvent {
-  event: 'notification' | 'sync';
-  notification?: NotificationItem;
-  syncType?: string;
-  type?: string;
-  timestamp: string;
-}
-
-export interface PushSubscriptionPayload {
-  endpoint: string;
-  keys: {
-    p256dh: string;
-    auth: string;
-  };
-}
-
-export interface PushSubscriptionRecord {
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-}
+export type {
+  NotificationItem,
+  PushSubscriptionPayload,
+  PushSubscriptionRecord,
+  RealtimeNotificationEvent,
+  UnreadCountRecord,
+};
 
 export interface NotificationRecord {
   id: string;
@@ -50,10 +32,6 @@ export interface NotificationRecord {
   isRead: boolean;
   linkUrl: string | null;
   createdAt: string | Date;
-}
-
-export interface UnreadCountRecord {
-  unreadCount: number;
 }
 
 export interface WebPushErrorLike {

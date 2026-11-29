@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useRouter } from 'next/navigation';
 import {
@@ -18,10 +19,25 @@ import {
 import { toast } from '../../utils/toast';
 import { getWaterForDate, addWaterForDate } from '../../utils/waterTracker';
 import { formatYYYYMMDD } from '../../utils/date';
-import { CreateFoodModal } from '../nutrition/CreateFoodModal';
-import LogBurnedCaloriesModal from '../nutrition/LogBurnedCaloriesModal';
 import { useCurrentUser } from '../../hooks/swr';
 import apiClient from '../../api/axios';
+
+const CreateFoodModal = dynamic(
+  () => import('../nutrition/CreateFoodModal').then((mod) => mod.CreateFoodModal),
+  { ssr: false, loading: () => null },
+);
+
+const LogBurnedCaloriesModal = dynamic(
+  () => import('../nutrition/LogBurnedCaloriesModal'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 backdrop-blur-xs">
+        <div className="w-8 h-8 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
+      </div>
+    ),
+  },
+);
 
 interface QuickActionBottomSheetProps {
   isOpen: boolean;
@@ -345,15 +361,17 @@ export const QuickActionBottomSheet = ({
       />
 
       {/* Ghi nhận năng lượng tiêu hao Modal */}
-      <LogBurnedCaloriesModal
-        isOpen={isBurnModalOpen}
-        onClose={() => setIsBurnModalOpen(false)}
-        userWeightKg={userData?.weight ?? userData?.initialWeight}
-        onSaved={() => {
-          setIsBurnModalOpen(false);
-          onClose();
-        }}
-      />
+      {isBurnModalOpen && (
+        <LogBurnedCaloriesModal
+          isOpen={isBurnModalOpen}
+          onClose={() => setIsBurnModalOpen(false)}
+          userWeightKg={userData?.weight ?? userData?.initialWeight}
+          onSaved={() => {
+            setIsBurnModalOpen(false);
+            onClose();
+          }}
+        />
+      )}
 
       {/* Quick Weight Recording Modal */}
       <AnimatePresence>

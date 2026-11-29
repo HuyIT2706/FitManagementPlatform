@@ -1,21 +1,16 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Header from '../../components/ui/Header';
-import PTBottomNavBar from '../../components/navigation/PTBottomNavBar';
-import AppLoading from '../../components/ui/AppLoading';
-import AccessDenied from '../../components/ui/AccessDenied';
 import apiClient from '../../api/axios';
 import { toast } from '../../utils/toast';
 
 import { useCurrentUser, usePtDashboard } from '../../hooks/swr';
-import { performLogout } from '../../utils/logout';
 import { broadcastSync } from '../../utils/realtimeSync';
 import {
   approvePtStudentRequest,
   rejectPtStudentRequest,
 } from '../../utils/ptRequests';
-import PtPendingApproval from '../../components/ui/PtPendingApproval';
+import PtLoading from './loading';
 import PtWelcomeHeader from './home/components/PtWelcomeHeader';
 import PtBentoStats from './home/components/PtBentoStats';
 import PtPendingStudentRequests from './home/components/PtPendingStudentRequests';
@@ -29,11 +24,6 @@ const PTPage = () => {
 
   useEffect(() => {
     setMounted(true);
-    const token = localStorage.getItem('jwt_token');
-    if (!token) {
-      window.location.href = '/login';
-      return;
-    }
   }, []);
 
   const [checkedSessions, setCheckedSessions] = useState<Record<string, boolean>>({});
@@ -111,89 +101,61 @@ const PTPage = () => {
     });
   };
 
-  const handleLogout = () => {
-    performLogout();
-  };
-
   const loading =
     !mounted ||
     userLoading ||
-    (userData?.role === 'PT' &&
-      userData?.isApprovedPt !== false &&
-      ptLoading &&
-      !ptData);
+    !userData ||
+    (ptLoading && !ptData);
 
   if (loading) {
-    return <AppLoading fullScreen size="lg" message="Đang nạp dữ liệu Huấn luyện viên..." />;
-  }
-
-  if (userData && userData.role !== 'PT') {
-    return (
-      <AccessDenied
-        requiredRole="PT"
-        currentUser={userData}
-        onLogout={handleLogout}
-        title="Không Có Quyền Huấn Luyện Viên"
-        message="Khu vực này dành riêng cho Huấn luyện viên (PT) quản lý học viên và giáo án. Tài khoản của bạn không có quyền truy cập."
-      />
-    );
-  }
-
-  if (userData && userData.role === 'PT' && userData.isApprovedPt === false) {
-    return <PtPendingApproval currentUser={userData} onLogout={handleLogout} />;
+    return <PtLoading />;
   }
 
   const coachName = ptData?.coachName || userData?.fullName || '';
 
   return (
-    <div className="min-h-screen bg-background pb-32 text-on-surface">
-      <Header userData={userData} onLogout={handleLogout} />
+    <main className="max-w-7xl mx-auto px-container-padding mt-3 sm:mt-4 md:mt-8 space-y-4 sm:space-y-6">
+      {/* Section 1: Welcome Header */}
+      <PtWelcomeHeader
+        coachName={coachName}
+        todaySessionsCount={ptData?.todaySessionsCount ?? 0}
+        totalVipStudents={ptData?.totalVipStudents ?? 0}
+      />
 
-      <main className="max-w-7xl mx-auto px-container-padding mt-3 sm:mt-4 md:mt-8 space-y-4 sm:space-y-6">
-        {/* Section 1: Welcome Header */}
-        <PtWelcomeHeader
-          coachName={coachName}
-          todaySessionsCount={ptData?.todaySessionsCount ?? 0}
-          totalVipStudents={ptData?.totalVipStudents ?? 0}
-        />
+      {/* Section 2: Bento Stats Bar */}
+      <PtBentoStats
+        totalVipStudents={ptData?.totalVipStudents ?? 0}
+        todaySessionsCount={ptData?.todaySessionsCount ?? 0}
+        completedSessionsCount={ptData?.completedSessionsCount ?? 0}
+        totalPackageSessionsCount={ptData?.totalPackageSessionsCount ?? 0}
+        warningsCount={ptData?.warningsCount ?? 0}
+      />
 
-        {/* Section 2: Bento Stats Bar */}
-        <PtBentoStats
-          totalVipStudents={ptData?.totalVipStudents ?? 0}
-          todaySessionsCount={ptData?.todaySessionsCount ?? 0}
-          completedSessionsCount={ptData?.completedSessionsCount ?? 0}
-          totalPackageSessionsCount={ptData?.totalPackageSessionsCount ?? 0}
-          warningsCount={ptData?.warningsCount ?? 0}
-        />
+      {/* Section 3: Pending Student Bind Requests */}
+      <PtPendingStudentRequests
+        requests={ptData?.pendingStudentRequests}
+        onApproveRequest={handleApproveStudentRequest}
+        onRejectRequest={handleRejectStudentRequest}
+      />
 
-        {/* Section 3: Pending Student Bind Requests */}
-        <PtPendingStudentRequests
-          requests={ptData?.pendingStudentRequests}
-          onApproveRequest={handleApproveStudentRequest}
-          onRejectRequest={handleRejectStudentRequest}
-        />
-
-        {/* Main Content Grid Split */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
-          {/* Left Column: Schedule List */}
-          <div className="lg:col-span-8 space-y-4 sm:space-y-6">
-            {/* Section 4: Today's PT Schedule */}
-            <PtScheduleList
-              sessions={ptData?.todaySessions}
-              checkedSessions={checkedSessions}
-              onCheckInSession={handleCheckInSession}
-            />
-          </div>
-
-          {/* Right Column: Students Quick Roster */}
-          <div className="lg:col-span-4 space-y-4">
-            <PtStudentRosterQuick students={ptData?.students} />
-          </div>
+      {/* Main Content Grid Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+        {/* Left Column: Schedule List */}
+        <div className="lg:col-span-8 space-y-4 sm:space-y-6">
+          {/* Section 4: Today's PT Schedule */}
+          <PtScheduleList
+            sessions={ptData?.todaySessions}
+            checkedSessions={checkedSessions}
+            onCheckInSession={handleCheckInSession}
+          />
         </div>
-      </main>
 
-      <PTBottomNavBar activeTab="home" />
-    </div>
+        {/* Right Column: Students Quick Roster */}
+        <div className="lg:col-span-4 space-y-4">
+          <PtStudentRosterQuick students={ptData?.students} />
+        </div>
+      </div>
+    </main>
   );
 };
 

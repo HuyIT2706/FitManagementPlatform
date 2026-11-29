@@ -87,21 +87,40 @@ export class AuthService {
     if (!this.prisma.studentProfile || !this.prisma.memberPackage) {
       return { assignedPt: null, activePackage: null };
     }
-    const studentProfiles = await this.prisma.studentProfile.findMany({
-      where: { studentId: userId },
-      include: {
-        trainer: {
-          select: {
-            id: true,
-            fullName: true,
-            avatarUrl: true,
-            phone: true,
-            email: true,
+
+    // Parallelize studentProfile fetch and active memberPackage fetch
+    const [studentProfiles, activePackageResult] = await Promise.all([
+      this.prisma.studentProfile.findMany({
+        where: { studentId: userId },
+        select: {
+          status: true,
+          assignedAt: true,
+          trainer: {
+            select: {
+              id: true,
+              fullName: true,
+              avatarUrl: true,
+              phone: true,
+              email: true,
+            },
           },
         },
-      },
-      orderBy: { assignedAt: 'desc' },
-    });
+        orderBy: { assignedAt: 'desc' },
+      }),
+      this.prisma.memberPackage.findFirst({
+        where: { userId, isActive: true },
+        orderBy: { startDate: 'desc' },
+        include: {
+          gymPackage: {
+            select: {
+              id: true,
+              title: true,
+              price: true,
+            },
+          },
+        },
+      }),
+    ]);
 
     const approvedProfile = studentProfiles.find(
       (sp) => sp.status === 'APPROVED',
@@ -122,22 +141,10 @@ export class AuthService {
         }
       : null;
 
-    let activePackage = await this.prisma.memberPackage.findFirst({
-      where: { userId, isActive: true },
-      orderBy: { startDate: 'desc' },
-      include: {
-        gymPackage: {
-          select: {
-            id: true,
-            title: true,
-            price: true,
-          },
-        },
-      },
-    });
-
-    if (!activePackage) {
-      activePackage = await this.prisma.memberPackage.findFirst({
+    // Fallback to any package if no active one found
+    const activePackage =
+      activePackageResult ??
+      (await this.prisma.memberPackage.findFirst({
         where: { userId },
         orderBy: { startDate: 'desc' },
         include: {
@@ -149,8 +156,7 @@ export class AuthService {
             },
           },
         },
-      });
-    }
+      }));
 
     return { assignedPt, activePackage };
   }
@@ -206,15 +212,17 @@ export class AuthService {
         });
 
         const ptName = user.fullName || user.email;
-        for (const admin of admins) {
-          await this.notificationsService.sendNotification({
-            userId: admin.id,
-            title: 'Đơn Đăng Ký HLV Mới',
-            message: `HLV ${ptName} vừa gửi hồ sơ ứng tuyển, vui lòng vào duyệt.`,
-            type: 'PT_APPLICATION',
-            linkUrl: '/admin/CoachReview',
-          });
-        }
+        await Promise.all(
+          admins.map((admin) =>
+            this.notificationsService.sendNotification({
+              userId: admin.id,
+              title: 'Đơn Đăng Ký HLV Mới',
+              message: `HLV ${ptName} vừa gửi hồ sơ ứng tuyển, vui lòng vào duyệt.`,
+              type: 'PT_APPLICATION',
+              linkUrl: '/admin/CoachReview',
+            }),
+          ),
+        );
       } catch (err) {
         console.error('Failed to notify admins of new PT application:', err);
       }
@@ -244,7 +252,16 @@ export class AuthService {
     }
     const user = await this.prisma.user.findUnique({
       where: { email },
-      include: { ptApplication: true },
+      select: {
+        id: true,
+        email: true,
+        passwordHash: true,
+        fullName: true,
+        avatarUrl: true,
+        role: true,
+        onboardingCompleted: true,
+        ptApplication: { select: { status: true } },
+      },
     });
     if (!user) {
       throw new UnauthorizedException('Email hoặc mật khẩu không chính xác');
@@ -257,11 +274,12 @@ export class AuthService {
     const isPendingPt =
       user.role === 'PT' && user.ptApplication?.status === 'PENDING';
 
-    const tokens = await this.getTokens(user.id, user.email, user.role);
-    await this.updateRefreshTokenHash(user.id, tokens.refreshToken);
-    const { assignedPt, activePackage } = await this.getStudentPtAndPackage(
-      user.id,
-    );
+    // Parallelize token generation and student data fetch; update token hash after
+    const [tokens, { assignedPt, activePackage }] = await Promise.all([
+      this.getTokens(user.id, user.email, user.role),
+      this.getStudentPtAndPackage(user.id),
+    ]);
+    void this.updateRefreshTokenHash(user.id, tokens.refreshToken);
 
     return {
       access_token: tokens.accessToken,
@@ -326,7 +344,15 @@ export class AuthService {
       const email = payload.email.toLowerCase().trim();
       let user = await this.prisma.user.findUnique({
         where: { email },
-        include: { ptApplication: true },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          avatarUrl: true,
+          role: true,
+          onboardingCompleted: true,
+          ptApplication: { select: { status: true } },
+        },
       });
 
       if (!user) {
@@ -337,7 +363,15 @@ export class AuthService {
             passwordHash: '',
             avatarUrl: payload.picture || clientUserInfo?.picture,
           },
-          include: { ptApplication: true },
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+            avatarUrl: true,
+            role: true,
+            onboardingCompleted: true,
+            ptApplication: { select: { status: true } },
+          },
         });
       }
 
@@ -346,11 +380,12 @@ export class AuthService {
       const isApprovedPt =
         user.role === 'PT' ? user.ptApplication?.status === 'APPROVED' : true;
 
-      const tokens = await this.getTokens(user.id, user.email, user.role);
-      await this.updateRefreshTokenHash(user.id, tokens.refreshToken);
-      const { assignedPt, activePackage } = await this.getStudentPtAndPackage(
-        user.id,
-      );
+      // Parallelize token generation and student data fetch; update token hash after
+      const [tokens, { assignedPt, activePackage }] = await Promise.all([
+        this.getTokens(user.id, user.email, user.role),
+        this.getStudentPtAndPackage(user.id),
+      ]);
+      void this.updateRefreshTokenHash(user.id, tokens.refreshToken);
 
       return {
         access_token: tokens.accessToken,
@@ -409,17 +444,26 @@ export class AuthService {
   async syncSession(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: { ptApplication: true },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        avatarUrl: true,
+        role: true,
+        onboardingCompleted: true,
+        ptApplication: { select: { status: true } },
+      },
     });
     if (!user) {
       throw new UnauthorizedException('Người dùng không tồn tại');
     }
 
-    const tokens = await this.getTokens(user.id, user.email, user.role);
-    await this.updateRefreshTokenHash(user.id, tokens.refreshToken);
-    const { assignedPt, activePackage } = await this.getStudentPtAndPackage(
-      user.id,
-    );
+    // Parallelize token generation and student data fetch; update token hash after
+    const [tokens, { assignedPt, activePackage }] = await Promise.all([
+      this.getTokens(user.id, user.email, user.role),
+      this.getStudentPtAndPackage(user.id),
+    ]);
+    void this.updateRefreshTokenHash(user.id, tokens.refreshToken);
 
     const isPendingPt =
       user.role === 'PT' && user.ptApplication?.status === 'PENDING';

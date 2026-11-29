@@ -10,9 +10,6 @@ import {
   Filter,
   Check,
 } from "lucide-react";
-import Header from "../../../components/ui/Header";
-import PTBottomNavBar from "../../../components/navigation/PTBottomNavBar";
-import AppLoading from "../../../components/ui/AppLoading";
 import apiClient from "../../../api/axios";
 import type { PTSessionItem } from "@repo/types";
 import { formatYYYYMMDD, isSameDay, MONTH_NAMES_VI } from "../../../utils/date";
@@ -20,12 +17,10 @@ import { toast } from "../../../utils/toast";
 import { broadcastSync, subscribeSync } from "../../../utils/realtimeSync";
 
 import dynamic from "next/dynamic";
-import AccessDenied from "../../../components/ui/AccessDenied";
-import PtPendingApproval from "../../../components/ui/PtPendingApproval";
-import { performLogout } from "../../../utils/logout";
 import PtScheduleMonthGrid from "./components/PtScheduleMonthGrid";
 import PtScheduleSlotCard from "./components/PtScheduleSlotCard";
 import type { ScheduleSlot } from "../../../interface";
+import PtScheduleLoading from "./loading";
 
 import {
   useCurrentUser,
@@ -37,12 +32,14 @@ const AddScheduleModal = dynamic(
   () => import("./components/AddScheduleModal"),
   {
     ssr: false,
+    loading: () => null,
   },
 );
 const DaySessionsModal = dynamic(
   () => import("./components/DaySessionsModal"),
   {
     ssr: false,
+    loading: () => null,
   },
 );
 
@@ -115,10 +112,6 @@ const PTSchedulePage = () => {
     });
     return unsubscribe;
   }, [mutateSchedule, mutatePt]);
-
-  const handleLogout = () => {
-    performLogout();
-  };
 
   const handleCheckIn = (sessionId: string) => {
     setCheckedSessions((prev) => ({ ...prev, [sessionId]: true }));
@@ -220,31 +213,11 @@ const PTSchedulePage = () => {
   const loading =
     !mounted ||
     userLoading ||
-    (userData?.role === "PT" &&
-      userData?.isApprovedPt !== false &&
-      ptLoading &&
-      !ptData);
+    !userData ||
+    (ptLoading && !ptData);
 
   if (loading) {
-    return (
-      <AppLoading fullScreen size="lg" message="Đang nạp lịch dạy PT..." />
-    );
-  }
-
-  if (userData && userData.role !== "PT") {
-    return (
-      <AccessDenied
-        requiredRole="PT"
-        currentUser={userData}
-        onLogout={handleLogout}
-        title="Không Có Quyền Huấn Luyện Viên"
-        message="Khu vực này dành riêng cho Huấn luyện viên (PT) quản lý học viên và giáo án. Tài khoản của bạn không có quyền truy cập."
-      />
-    );
-  }
-
-  if (userData && userData.role === "PT" && userData.isApprovedPt === false) {
-    return <PtPendingApproval currentUser={userData} onLogout={handleLogout} />;
+    return <PtScheduleLoading />;
   }
 
   const now = new Date();
@@ -323,10 +296,8 @@ const PTSchedulePage = () => {
   const selectedStudentObj = studentsList.find((s) => s.id === filterStudentId);
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-background pb-32 text-on-surface">
-      <Header userData={userData} onLogout={handleLogout} />
-
-      <main className="max-w-6xl mx-auto px-3 sm:px-6 mt-3 sm:mt-4 md:mt-8 space-y-4 sm:space-y-6">
+    <>
+      <main className="w-full overflow-x-clip max-w-6xl mx-auto px-3 sm:px-6 mt-3 sm:mt-4 md:mt-8 space-y-4 sm:space-y-6">
         {/* Top Hero Banner & Toolbar Controls */}
         <section className="bento-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-7 border border-outline-variant/30 relative z-20 space-y-4">
           <div className="absolute inset-0 rounded-2xl sm:rounded-3xl overflow-hidden pointer-events-none">
@@ -563,9 +534,7 @@ const PTSchedulePage = () => {
         onCheckIn={handleCheckIn}
         onOpenAddModal={handleOpenAddModalForDate}
       />
-
-      <PTBottomNavBar activeTab="schedule" />
-    </div>
+    </>
   );
 };
 

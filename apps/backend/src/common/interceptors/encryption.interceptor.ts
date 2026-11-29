@@ -13,6 +13,12 @@ interface EncryptedRequest extends Request {
   _isEncryptedPayload?: boolean;
 }
 
+const SKIP_ENCRYPTION_PATHS = new Set([
+  '/',
+  '/health',
+  '/notifications/stream',
+]);
+
 @Injectable()
 export class EncryptionInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
@@ -20,18 +26,26 @@ export class EncryptionInterceptor implements NestInterceptor {
     const req = http.getRequest<EncryptedRequest>();
     const res = http.getResponse<Response>();
 
+    const requestPath = req.path || '';
+    const isSkippedPath =
+      SKIP_ENCRYPTION_PATHS.has(requestPath) ||
+      requestPath.endsWith('/notifications/stream');
+    const isEventStream = req.headers.accept?.includes('text/event-stream');
+
     const shouldEncrypt =
-      req.headers['x-encrypted-payload'] === '1' ||
-      req.headers['x-encrypt-payload'] === '1' ||
-      Boolean(req._isEncryptedPayload);
+      !isSkippedPath &&
+      !isEventStream &&
+      (req.headers['x-encrypted-payload'] === '1' ||
+        req.headers['x-encrypt-payload'] === '1' ||
+        Boolean(req._isEncryptedPayload));
+
+    if (!shouldEncrypt) {
+      return next.handle();
+    }
 
     return next.handle().pipe(
       switchMap(async (data: unknown): Promise<unknown> => {
-        if (
-          !shouldEncrypt ||
-          res.headersSent ||
-          req.headers.accept?.includes('text/event-stream')
-        ) {
+        if (res.headersSent) {
           return data;
         }
 

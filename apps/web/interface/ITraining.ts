@@ -1,7 +1,13 @@
-import type { ExerciseItem, MealPlanAssigned } from '@repo/types';
+import type {
+  AssignedWorkoutPlanData,
+  ExerciseItem,
+  MealPlanAssigned,
+} from '@repo/types';
 import type { UserDataHome } from './IHome';
 
 export type {
+  AssignedWorkoutExerciseItem,
+  AssignedWorkoutPlanData,
   ExerciseCategoryType,
   ExerciseDetailResponse,
   ExerciseItem,
@@ -42,42 +48,9 @@ export interface AssignedMealPlanCardProps {
   onOpenAiPlanner?: () => void;
 }
 
-export interface AssignedWorkoutPlanData {
-  coachName: string;
-  coachAvatar?: string;
-  scheduleTitle: string;
-  note: string;
-  exercisesCount: number;
-  exercises: Array<{
-    id: string;
-    exerciseLibraryId?: string;
-    name: string;
-    category?: string | null;
-    force?: string | null;
-    level?: string | null;
-    mechanic?: string | null;
-    equipment?: string | null;
-    primaryMuscles?: string[];
-    secondaryMuscles?: string[];
-    sets: number;
-    reps: number;
-    weightInKg: number;
-    instructions?: string[];
-    setupImageUrl?: string | null;
-    startImageUrl?: string | null;
-    imageUrl?: string | null;
-  }>;
-}
-
 export interface AssignedWorkoutPlanCardProps {
   assignedWorkoutPlan: AssignedWorkoutPlanData | null;
   checkedExercises?: Record<string, boolean>;
   onToggleExerciseCheck?: (id: string) => void;
   onSelectExercise?: (exercise: ExerciseItem) => void;
-}
-
-export interface ExerciseDetailModalProps {
-  exercise?: ExerciseItem | null;
-  activeExercise?: ExerciseItem | null;
-  onClose: () => void;
 }

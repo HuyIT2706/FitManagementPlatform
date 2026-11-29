@@ -16,24 +16,33 @@ export class ProgressService {
   async getPhotos(userId: string) {
     if (!userId || typeof userId !== 'string') return [];
     try {
-      const [photos, bodyMetrics] = await Promise.all([
+      const [photos, earliestMetric, latestMetric] = await Promise.all([
         this.prisma.progressPhoto.findMany({
           where: { userId },
           orderBy: { takenAt: 'desc' },
+          take: 60,
+          select: {
+            id: true,
+            userId: true,
+            photoUrl: true,
+            tag: true,
+            takenAt: true,
+          },
         }),
-        this.prisma.bodyMetric.findMany({
+        this.prisma.bodyMetric.findFirst({
           where: { userId },
           orderBy: { recordedAt: 'asc' },
-          select: { weight: true, recordedAt: true },
+          select: { weight: true },
+        }),
+        this.prisma.bodyMetric.findFirst({
+          where: { userId },
+          orderBy: { recordedAt: 'desc' },
+          select: { weight: true },
         }),
       ]);
 
-      const earliestWeight =
-        bodyMetrics.length > 0 ? bodyMetrics[0].weight : null;
-      const latestWeight =
-        bodyMetrics.length > 0
-          ? bodyMetrics[bodyMetrics.length - 1].weight
-          : null;
+      const earliestWeight = earliestMetric ? earliestMetric.weight : null;
+      const latestWeight = latestMetric ? latestMetric.weight : null;
 
       return photos.map((p) => {
         let cleanTag = p.tag || 'AFTER';
@@ -103,6 +112,7 @@ export class ProgressService {
   async deletePhoto(userId: string, photoId: string) {
     const photo = await this.prisma.progressPhoto.findUnique({
       where: { id: photoId },
+      select: { id: true, userId: true },
     });
 
     if (!photo) {
@@ -122,46 +132,57 @@ export class ProgressService {
     return this.prisma.bodyMetric.findMany({
       where: { userId },
       orderBy: { recordedAt: 'desc' },
+      select: {
+        id: true,
+        weight: true,
+        height: true,
+        bodyFat: true,
+        muscleMass: true,
+        recordedAt: true,
+      },
     });
   }
 
   async addMetric(userId: string, dto: CreateBodyMetricDto) {
-    const metric = await upsertRecentBodyMetric(this.prisma, userId, {
-      weight: dto.weight,
-      height: dto.height,
-      bodyFat: dto.bodyFat,
-      muscleMass: dto.muscleMass,
-    });
-
-    // Update current user height if provided
-    if (dto.height) {
-      await this.prisma.user.update({
+    // Parallelize body metric upsert and user data fetch
+    const [metric, user] = await Promise.all([
+      upsertRecentBodyMetric(this.prisma, userId, {
+        weight: dto.weight,
+        height: dto.height,
+        bodyFat: dto.bodyFat,
+        muscleMass: dto.muscleMass,
+      }),
+      this.prisma.user.findUnique({
         where: { id: userId },
-        data: { height: dto.height },
-      });
+        select: { targetWeight: true, goal: true, height: true },
+      }),
+    ]);
+
+    // Merge height + targetWeight into a single conditional update
+    const updateData: { height?: number; targetWeight?: number } = {};
+
+    if (dto.height) {
+      updateData.height = dto.height;
     }
 
-    if (dto.weight && dto.weight > 0) {
-      const user = await this.prisma.user.findUnique({
-        where: { id: userId },
-        select: { targetWeight: true, goal: true },
-      });
+    if (dto.weight && dto.weight > 0 && user?.targetWeight) {
+      const isGain = user.goal === 'GAIN_WEIGHT';
+      const isLoss = user.goal === 'LOSE_WEIGHT';
 
-      if (user?.targetWeight) {
-        const isGain = user.goal === 'GAIN_WEIGHT';
-        const isLoss = user.goal === 'LOSE_WEIGHT';
-
-        if (
-          (isGain && dto.weight > user.targetWeight) ||
-          (isLoss && dto.weight < user.targetWeight) ||
-          (!user.goal && dto.weight > user.targetWeight)
-        ) {
-          await this.prisma.user.update({
-            where: { id: userId },
-            data: { targetWeight: dto.weight },
-          });
-        }
+      if (
+        (isGain && dto.weight > user.targetWeight) ||
+        (isLoss && dto.weight < user.targetWeight) ||
+        (!user.goal && dto.weight > user.targetWeight)
+      ) {
+        updateData.targetWeight = dto.weight;
       }
+    }
+
+    if (Object.keys(updateData).length > 0) {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: updateData,
+      });
     }
 
     return metric;
@@ -202,6 +223,7 @@ export class ProgressService {
   async deleteMetric(userId: string, metricId: string) {
     const metric = await this.prisma.bodyMetric.findUnique({
       where: { id: metricId },
+      select: { id: true, userId: true },
     });
     if (!metric || metric.userId !== userId) {
       throw new ForbiddenException(

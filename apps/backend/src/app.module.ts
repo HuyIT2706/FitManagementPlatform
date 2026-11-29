@@ -16,8 +16,11 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    // Global rate limiting: 200 requests per minute per IP
-    ThrottlerModule.forRoot([{ ttl: 60000, limit: 200 }]),
+    // Global rate limiting: 200 req/min per IP; named 'ai' bucket: 10 req/min for heavy AI endpoints
+    ThrottlerModule.forRoot([
+      { ttl: 60000, limit: 200 },
+      { name: 'ai', ttl: 60000, limit: 10 },
+    ]),
     PrismaModule,
     AuthModule,
     UsersModule,

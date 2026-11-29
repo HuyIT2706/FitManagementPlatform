@@ -1,15 +1,10 @@
+import type React from 'react';
+import type { WeightMetricItem } from '@repo/types';
+
+export type { BodyMetricItem, WeightMetricItem } from '@repo/types';
+
 export type WeightTimeRange = 'DAY' | 'WEEK' | 'MONTH';
 export type WeightEditMode = 'INITIAL' | 'CURRENT' | 'TARGET' | null;
-
-export interface WeightMetricItem {
-  id: string;
-  userId?: string;
-  weight: number;
-  height?: number | null;
-  bodyFat?: number | null;
-  muscleMass?: number | null;
-  recordedAt: string | Date;
-}
 
 export interface WeightChartPoint {
   label: string;

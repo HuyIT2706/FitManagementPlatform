@@ -1,13 +1,25 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { Plus, StickyNote, CheckCircle2, ShieldCheck, Flame } from "lucide-react";
-import PtFoodSelectionModal from "./PtFoodSelectionModal";
-import type { FoodItem, GeneratedMealPlanResponse } from "@repo/types";
+import { useState, useMemo } from "react";
+import dynamic from "next/dynamic";
+import { ModalLoadingOverlay } from "@repo/ui";
+import { Plus, StickyNote, Flame } from "lucide-react";
+import type { FoodItem } from "@repo/types";
+
+const PtFoodSelectionModal = dynamic(() => import("./PtFoodSelectionModal"), {
+  ssr: false,
+  loading: () => (
+    <ModalLoadingOverlay
+      zIndexClassName="z-[9999]"
+      spinnerClassName="border-emerald-500"
+      backdropClassName="bg-black/60 backdrop-blur-xs"
+    />
+  ),
+});
 import type { StudentNutritionTabProps } from "../../../../../interface";
-import apiClient from "../../../../../api/axios";
-import toast from "../../../../../utils/toast";
 import { parseMealMacros, sumMealMacros } from "../../../../../utils/mealMacros";
+import AiMealSummaryCard from "./AiMealSummaryCard";
+import { useStudentAiMealPlanner } from "./useStudentAiMealPlanner";
 
 const StudentNutritionTab = ({
   studentId,
@@ -36,51 +48,23 @@ const StudentNutritionTab = ({
   const [activeMealKey, setActiveMealKey] = useState<
     "breakfast" | "lunch" | "dinner" | "snack"
   >("breakfast");
-  const [isGeneratingMealPlan, setIsGeneratingMealPlan] = useState(false);
-  const [aiSummary, setAiSummary] = useState<GeneratedMealPlanResponse | null>(null);
-
-  // Auto-convert any legacy "+ " food lines to "(+) " in real-time
-  useEffect(() => {
-    const normalizeMealLines = (text: string) => {
-      if (!text || !text.includes('+ ')) return text;
-      return text
-        .split('\n')
-        .map((line) => {
-          const trimmed = line.trim();
-          if (trimmed.startsWith('+ ')) {
-            return trimmed.replace(/^\+\s+/, '(+) ');
-          }
-          return line;
-        })
-        .join('\n');
-    };
-
-    if (breakfastText && breakfastText.includes('+ ')) {
-      const fixed = normalizeMealLines(breakfastText);
-      if (fixed !== breakfastText) onBreakfastTextChange(fixed);
-    }
-    if (lunchText && lunchText.includes('+ ')) {
-      const fixed = normalizeMealLines(lunchText);
-      if (fixed !== lunchText) onLunchTextChange(fixed);
-    }
-    if (dinnerText && dinnerText.includes('+ ')) {
-      const fixed = normalizeMealLines(dinnerText);
-      if (fixed !== dinnerText) onDinnerTextChange(fixed);
-    }
-    if (snackText && snackText.includes('+ ')) {
-      const fixed = normalizeMealLines(snackText);
-      if (fixed !== snackText) onSnackTextChange(fixed);
-    }
-  }, [
-    breakfastText,
-    lunchText,
-    dinnerText,
-    snackText,
-    onBreakfastTextChange,
-    onLunchTextChange,
-    onDinnerTextChange,
-    onSnackTextChange,
-  ]);
+  const { isGeneratingMealPlan, aiSummary, handleGenerateSmartMealPlan } =
+    useStudentAiMealPlanner({
+      studentId,
+      targetCalories,
+      targetProtein,
+      targetCarbs,
+      targetFat,
+      breakfastText,
+      lunchText,
+      dinnerText,
+      snackText,
+      onBreakfastTextChange,
+      onLunchTextChange,
+      onDinnerTextChange,
+      onSnackTextChange,
+      onNutritionNoteChange,
+    });
 
   const breakfastMacros = useMemo(
     () => parseMealMacros(breakfastText),
@@ -168,41 +152,6 @@ const StudentNutritionTab = ({
     }
   };
 
-  const handleGenerateSmartMealPlan = async () => {
-    setIsGeneratingMealPlan(true);
-    try {
-      const res = await apiClient.post<GeneratedMealPlanResponse>(
-        "/nutrition/generate-meal-plan",
-        {
-          studentId,
-          targetCalories: targetCalories > 0 ? targetCalories : undefined,
-          targetProtein: targetProtein > 0 ? targetProtein : undefined,
-          targetCarbs: targetCarbs > 0 ? targetCarbs : undefined,
-          targetFat: targetFat > 0 ? targetFat : undefined,
-        }
-      );
-
-      const data = res.data;
-      setAiSummary(data);
-
-      if (data.formattedPlan) {
-        onBreakfastTextChange(data.formattedPlan.breakfast || "");
-        onLunchTextChange(data.formattedPlan.lunch || "");
-        onDinnerTextChange(data.formattedPlan.dinner || "");
-        onSnackTextChange(data.formattedPlan.snack || "");
-        if (data.formattedPlan.note) {
-          onNutritionNoteChange(data.formattedPlan.note);
-        }
-      }
-
-      toast.success("Đã tạo gợi ý thực đơn chuẩn theo Macro & Calo mục tiêu!");
-    } catch {
-      toast.error("Không thể tạo thực đơn thông minh. Vui lòng thử lại!");
-    } finally {
-      setIsGeneratingMealPlan(false);
-    }
-  };
-
   return (
     <section className="space-y-4 sm:space-y-6">
       {/* Target Macros Settings */}
@@ -240,28 +189,7 @@ const StudentNutritionTab = ({
         </div>
 
         {/* AI Plan Summary Banner */}
-        {aiSummary && (
-          <div className="p-3.5 sm:p-4 rounded-xl sm:rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                <CheckCircle2 size={16} />
-                Thực đơn đề xuất ({aiSummary.calculatedCalories} kcal / Target {aiSummary.targetCalories} kcal)
-              </span>
-              <span className="text-[11px] font-semibold text-on-surface-variant">
-                P: {aiSummary.calculatedProtein}g | C: {aiSummary.calculatedCarbs}g | F: {aiSummary.calculatedFat}g
-              </span>
-            </div>
-            <p className="text-[11px] text-on-surface-variant leading-relaxed">
-              {aiSummary.coachAdvice}
-            </p>
-            {aiSummary.allergiesFiltered && aiSummary.allergiesFiltered.length > 0 && (
-              <div className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400 font-medium">
-                <ShieldCheck size={14} className="shrink-0" />
-                <span>Đã kích hoạt bộ lọc loại trừ dị ứng: {aiSummary.allergiesFiltered.slice(0, 8).join(", ")}...</span>
-              </div>
-            )}
-          </div>
-        )}
+        {aiSummary && <AiMealSummaryCard aiSummary={aiSummary} />}
 
         {/* Macro Inputs */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4 text-xs">
@@ -522,12 +450,14 @@ const StudentNutritionTab = ({
       </div>
 
       {/* Floating Pt Food Selection Modal */}
-      <PtFoodSelectionModal
-        isOpen={isFoodModalOpen}
-        onClose={() => setIsFoodModalOpen(false)}
-        targetMealName={mealTitleMap[activeMealKey]}
-        onAddFoodToMeal={handleAddFoodToMeal}
-      />
+      {isFoodModalOpen && (
+        <PtFoodSelectionModal
+          isOpen={isFoodModalOpen}
+          onClose={() => setIsFoodModalOpen(false)}
+          targetMealName={mealTitleMap[activeMealKey]}
+          onAddFoodToMeal={handleAddFoodToMeal}
+        />
+      )}
     </section>
   );
 };

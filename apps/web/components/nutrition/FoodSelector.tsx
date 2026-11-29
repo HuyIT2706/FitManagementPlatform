@@ -1,111 +1,56 @@
 /* eslint-disable @next/next/no-img-element */
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Plus, CheckCircle2, ChevronLeft, ChevronRight, X, History, Search } from 'lucide-react';
 import AppLoading from '../ui/AppLoading';
 import AppSearchInput from '../ui/AppSearchInput';
-import apiClient from '../../api/axios';
 import toast from '../../utils/toast';
-import type { FoodItem, FoodSelectorProps, FoodPaginatedResponse } from '../../interface';
+import type { FoodItem, FoodSelectorProps } from '../../interface';
 import { useMealBuilderStore } from '../../services/useMealBuilderStore';
-import { getRecentFoods, saveRecentFood } from '../../utils/recentFoods';
-import { CreateFoodModal } from './CreateFoodModal';
+import { QUICK_FILTERS, useFoodSearch } from './useFoodSearch';
 
-export const QUICK_FILTERS = [
-  { id: 'HISTORY', label: 'Lịch sử' },
-  { id: 'ALL', label: 'Tất cả' },
-  { id: 'MEAT', label: 'Thịt & Cá' },
-  { id: 'EGG', label: 'Trứng & Sữa' },
-  { id: 'VEG', label: 'Rau củ' },
-  { id: 'RICE', label: 'Cơm & Tinh bột' },
-  { id: 'FRUIT', label: 'Trái cây' },
-];
+export { QUICK_FILTERS };
+
+const CreateFoodModal = dynamic(
+  () => import('./CreateFoodModal').then((mod) => mod.CreateFoodModal),
+  { ssr: false, loading: () => null },
+);
 
 const FoodSelector = ({
   onFoodAdded,
   title = 'Thư viện thực phẩm',
 }: FoodSelectorProps) => {
   const { addItem } = useMealBuilderStore();
+  const {
+    query,
+    setQuery,
+    selectedFilter,
+    foods,
+    loading,
+    currentPage,
+    setCurrentPage,
+    totalPages,
+    totalCount,
+    isSearching,
+    searchPlaceholder,
+    handleFilterClick,
+    clearSearch,
+    submitSearch,
+    resetFilter,
+    refreshFoods,
+    recordRecentFood,
+  } = useFoodSearch();
 
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState('ALL');
-
-  const [foods, setFoods] = useState<FoodItem[]>([]);
-  const [loading, setLoading] = useState(true);
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [weight, setWeight] = useState<number | ''>(100);
   const [isCreateFoodOpen, setIsCreateFoodOpen] = useState(false);
 
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [totalPages, setTotalPages] = useState<number>(1);
-  const [totalCount, setTotalCount] = useState<number>(0);
-  const latestRequestId = useRef(0);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQuery(query);
-      setCurrentPage(1);
-    }, 500);
-
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  const fetchFoods = useCallback(async (q: string = '', page: number = 1, filterId: string = 'ALL') => {
-    const currentReq = ++latestRequestId.current;
-    setLoading(true);
-    try {
-      if (filterId === 'HISTORY' && (!q || q.trim() === '')) {
-        const localHistory = getRecentFoods();
-        if (localHistory.length > 0) {
-          if (currentReq === latestRequestId.current) {
-            setFoods(localHistory);
-            setTotalPages(1);
-            setTotalCount(localHistory.length);
-            setLoading(false);
-          }
-          return;
-        }
-      }
-      const isHistoryParam = filterId === 'HISTORY' && (!q || q.trim() === '') ? '&isHistory=true' : '';
-      const catParam = filterId !== 'ALL' && filterId !== 'HISTORY' ? `&category=${filterId}` : '';
-      const res = await apiClient.get<FoodPaginatedResponse | FoodItem[]>(
-        `/nutrition/foods?q=${encodeURIComponent(q)}&page=${page}&limit=8${isHistoryParam}${catParam}`
-      );
-      if (currentReq === latestRequestId.current) {
-        if (res.data && 'data' in res.data && Array.isArray(res.data.data)) {
-          setFoods(res.data.data);
-          setTotalPages(res.data.totalPages || 1);
-          setTotalCount(res.data.total || 0);
-        } else if (Array.isArray(res.data)) {
-          setFoods(res.data);
-          setTotalPages(1);
-          setTotalCount(res.data.length);
-        }
-      }
-    } catch (error) {
-      console.error('Error fetching foods:', error);
-    } finally {
-      if (currentReq === latestRequestId.current) {
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchFoods(debouncedQuery, currentPage, selectedFilter);
-  }, [debouncedQuery, currentPage, selectedFilter, fetchFoods]);
-
-  const handleFilterClick = (filter: (typeof QUICK_FILTERS)[0]) => {
-    setSelectedFilter(filter.id);
-    setCurrentPage(1);
-  };
-
   const handleConfirmAdd = () => {
     if (selectedFood && weight && Number(weight) > 0) {
       const numWeight = Number(weight);
-      saveRecentFood(selectedFood);
+      recordRecentFood(selectedFood);
       addItem(selectedFood, numWeight);
       if (onFoodAdded) {
         onFoodAdded(selectedFood, numWeight);
@@ -115,21 +60,6 @@ const FoodSelector = ({
       setWeight(100);
     }
   };
-
-  const isSearching = loading || query !== debouncedQuery;
-
-  const searchPlaceholder =
-    selectedFilter === 'VEG'
-      ? 'Tìm trong nhóm Rau củ (Ví dụ: cải ngọt, xà lách, súp lơ)...'
-      : selectedFilter === 'MEAT'
-        ? 'Tìm trong nhóm Thịt & Cá (Ví dụ: ức gà, cá hồi, thịt bò)...'
-        : selectedFilter === 'EGG'
-          ? 'Tìm trong nhóm Trứng & Sữa (Ví dụ: trứng gà, sữa chua, whey)...'
-          : selectedFilter === 'RICE'
-            ? 'Tìm trong nhóm Cơm & Tinh bột (Ví dụ: cơm trắng, yến mạch, khoai)...'
-            : selectedFilter === 'FRUIT'
-              ? 'Tìm trong nhóm Trái cây (Ví dụ: chuối, táo, bơ, dưa hấu)...'
-              : 'Tìm kiếm món ăn theo tên hoặc danh mục...';
 
   return (
     <div className="space-y-4">
@@ -162,15 +92,8 @@ const FoodSelector = ({
         <AppSearchInput
           value={query}
           onChange={(val) => setQuery(val)}
-          onClear={() => {
-            setQuery('');
-            setDebouncedQuery('');
-            setCurrentPage(1);
-          }}
-          onSubmit={() => {
-            setDebouncedQuery(query);
-            setCurrentPage(1);
-          }}
+          onClear={clearSearch}
+          onSubmit={submitSearch}
           placeholder={searchPlaceholder}
           variant="glass"
         />
@@ -237,11 +160,7 @@ const FoodSelector = ({
                 {query && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setQuery('');
-                      setDebouncedQuery('');
-                      setCurrentPage(1);
-                    }}
+                    onClick={clearSearch}
                     className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white transition-colors cursor-pointer"
                   >
                     Xóa từ khóa tìm kiếm
@@ -250,10 +169,7 @@ const FoodSelector = ({
                 {selectedFilter !== 'ALL' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedFilter('ALL');
-                      setCurrentPage(1);
-                    }}
+                    onClick={resetFilter}
                     className="px-3 py-1.5 rounded-xl bg-primary/20 hover:bg-primary/30 text-primary border border-primary/30 text-xs font-bold transition-colors cursor-pointer"
                   >
                     Xem tất cả danh mục
@@ -464,9 +380,7 @@ const FoodSelector = ({
         isOpen={isCreateFoodOpen}
         allowAddToMeal={true}
         onClose={() => setIsCreateFoodOpen(false)}
-        onSuccess={() => {
-          fetchFoods(debouncedQuery, currentPage, selectedFilter);
-        }}
+        onSuccess={refreshFoods}
       />
     </div>
   );

@@ -2,12 +2,14 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true, // Re-enabled: helps detect side-effect bugs and deprecated APIs
+  transpilePackages: ['@repo/ui'],
   output: process.env.VERCEL ? undefined : "standalone",
   compress: true,
   experimental: {
     optimizePackageImports: ["lucide-react", "framer-motion"],
   },
   images: {
+    formats: ['image/avif', 'image/webp'],
     remotePatterns: [
       { protocol: 'https', hostname: 'lh3.googleusercontent.com' },
       { protocol: 'https', hostname: 'res.cloudinary.com' },

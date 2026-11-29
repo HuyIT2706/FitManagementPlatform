@@ -1,22 +1,20 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import apiClient from '../../../api/axios';
 import { toast } from '../../../utils/toast';
 import { broadcastSync, subscribeSync } from '../../../utils/realtimeSync';
+import { useAdminPtApplications, useAdminStats } from '../../../hooks/swr';
 import type {
   AdminPtApplication,
-  AdminStats,
   AdminFilterStatus,
 } from '../../../interface';
 import CoachReviewHeroStats from './components/CoachReviewHeroStats';
 import CoachReviewFilterBar from './components/CoachReviewFilterBar';
 import CoachReviewList from './components/CoachReviewList';
 import CoachReviewActionModal from './components/CoachReviewActionModal';
+
 const CoachReviewPage = () => {
-  const [stats, setStats] = useState<AdminStats | null>(null);
-  const [applications, setApplications] = useState<AdminPtApplication[]>([]);
-  const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState<AdminFilterStatus>('PENDING');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -26,56 +24,48 @@ const CoachReviewPage = () => {
   const [actionNote, setActionNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchData = useCallback((isInitial = false) => {
-    if (isInitial) setLoading(true);
-    Promise.allSettled([
-      apiClient.get<AdminStats>('/admin/stats'),
-      apiClient.get<AdminPtApplication[]>('/admin/pt-applications'),
-    ])
-      .then(([statsRes, appsRes]) => {
-        if (statsRes.status === 'fulfilled') {
-          setStats(statsRes.value.data);
-        } else {
-          console.error('Error fetching admin stats:', statsRes.reason);
-        }
+  const hasShownAppsErrorToastRef = useRef(false);
 
-        if (appsRes.status === 'fulfilled') {
-          setApplications(appsRes.value.data);
-        } else {
-          console.error('Error fetching PT applications:', appsRes.reason);
-          if (isInitial) {
-            toast.error('Không thể tải danh sách đơn đăng ký HLV');
-          }
-        }
-      })
-      .catch((err) => {
-        console.error('Error fetching admin data:', err);
-      })
-      .finally(() => {
-        if (isInitial) setLoading(false);
-      });
-  }, []);
+  const { data: stats, mutate: mutateStats } = useAdminStats({
+    refreshInterval: 30000,
+    onError: (err) => {
+      console.error('Error fetching admin stats:', err);
+    },
+  });
+
+  const {
+    data: appsData,
+    isLoading: loading,
+    mutate: mutateApps,
+  } = useAdminPtApplications({
+    refreshInterval: 30000,
+    onSuccess: () => {
+      hasShownAppsErrorToastRef.current = false;
+    },
+    onError: (err) => {
+      console.error('Error fetching PT applications:', err);
+      if (!appsData && !hasShownAppsErrorToastRef.current) {
+        hasShownAppsErrorToastRef.current = true;
+        toast.error('Không thể tải danh sách đơn đăng ký HLV');
+      }
+    },
+  });
+
+  const applications = appsData ?? [];
 
   useEffect(() => {
-    fetchData(true);
-
-    // Background fallback poll every 30s (instant updates handled by subscribeSync)
-    const timer = setInterval(() => {
-      fetchData(false);
-    }, 30000);
-
     // Instant cross-tab sync listener
     const unsubscribe = subscribeSync((type) => {
       if (type === 'PT_APPLICATION_UPDATED') {
-        fetchData(false);
+        void mutateStats();
+        void mutateApps();
       }
     });
 
     return () => {
-      clearInterval(timer);
       unsubscribe();
     };
-  }, [fetchData]);
+  }, [mutateStats, mutateApps]);
 
   const handleOpenApproveModal = (app: AdminPtApplication) => {
     setSelectedApp(app);
@@ -110,7 +100,8 @@ const CoachReviewPage = () => {
         toast.success(res.data.message || 'Thao tác thành công!');
         handleCloseModal();
         broadcastSync('PT_APPLICATION_UPDATED');
-        fetchData(false);
+        void mutateStats();
+        void mutateApps();
       })
       .catch((err) => {
         console.error('Error updating application:', err);
@@ -130,7 +121,7 @@ const CoachReviewPage = () => {
   return (
     <div className="space-y-4 sm:space-y-6 md:space-y-8">
       {/* Component 1: Hero Stats Overview */}
-      <CoachReviewHeroStats stats={stats} />
+      <CoachReviewHeroStats stats={stats ?? null} />
 
       {/* Component 2: Filters & Search */}
       <CoachReviewFilterBar

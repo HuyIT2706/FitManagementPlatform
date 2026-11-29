@@ -1,9 +1,7 @@
-/**
- * End-to-End Payload Crypto Utility for NutriCore API (Backend)
- * Uses native Web Crypto API (AES-256-GCM) with random 96-bit IV per message.
- */
-
 const FALLBACK_SECRET = 'NutriCore@AES-256-GCM#PayloadSecurity!2026';
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 function getEncryptionSecret(): string {
   return (
@@ -13,11 +11,7 @@ function getEncryptionSecret(): string {
   );
 }
 
-let cachedKey: CryptoKey | null = null;
-
-async function getCryptoKey(): Promise<CryptoKey> {
-  if (cachedKey) return cachedKey;
-
+function getWebCrypto(): Crypto {
   const cryptoObj =
     typeof window !== 'undefined' ? window.crypto : globalThis.crypto;
 
@@ -25,8 +19,20 @@ async function getCryptoKey(): Promise<CryptoKey> {
     throw new Error('Web Crypto API is not available in current runtime');
   }
 
-  const enc = new TextEncoder();
-  const secretBytes = enc.encode(getEncryptionSecret());
+  return cryptoObj;
+}
+
+let cachedKey: CryptoKey | null = null;
+let cachedKeySecret: string | null = null;
+
+async function getCryptoKey(): Promise<CryptoKey> {
+  const secret = getEncryptionSecret();
+  if (cachedKey && cachedKeySecret === secret) {
+    return cachedKey;
+  }
+
+  const cryptoObj = getWebCrypto();
+  const secretBytes = textEncoder.encode(secret);
   // Derive deterministic 256-bit key using SHA-256
   const keyHash = await cryptoObj.subtle.digest('SHA-256', secretBytes);
 
@@ -37,6 +43,7 @@ async function getCryptoKey(): Promise<CryptoKey> {
     false,
     ['encrypt', 'decrypt'],
   );
+  cachedKeySecret = secret;
 
   return cachedKey;
 }
@@ -78,13 +85,11 @@ export async function encryptPayload(data: unknown): Promise<string> {
     return '';
   }
 
-  const cryptoObj =
-    typeof window !== 'undefined' ? window.crypto : globalThis.crypto;
-
+  const cryptoObj = getWebCrypto();
   const key = await getCryptoKey();
   const iv = cryptoObj.getRandomValues(new Uint8Array(12)); // 96-bit IV
   const jsonString = JSON.stringify(data);
-  const plaintext = new TextEncoder().encode(jsonString);
+  const plaintext = textEncoder.encode(jsonString);
 
   const ciphertextWithTag = await cryptoObj.subtle.encrypt(
     { name: 'AES-GCM', iv },
@@ -109,9 +114,7 @@ export async function decryptPayload<T = unknown>(
     return null as unknown as T;
   }
 
-  const cryptoObj =
-    typeof window !== 'undefined' ? window.crypto : globalThis.crypto;
-
+  const cryptoObj = getWebCrypto();
   const key = await getCryptoKey();
   const combined = base64ToUint8Array(encryptedString);
 
@@ -119,12 +122,8 @@ export async function decryptPayload<T = unknown>(
     throw new Error('Encrypted payload is malformed or too short');
   }
 
-  const iv = new Uint8Array(
-    combined.subarray(0, 12),
-  ) as unknown as BufferSource;
-  const ciphertextWithTag = new Uint8Array(
-    combined.subarray(12),
-  ) as unknown as BufferSource;
+  const iv = combined.subarray(0, 12) as unknown as BufferSource;
+  const ciphertextWithTag = combined.subarray(12) as unknown as BufferSource;
 
   const decryptedBuffer = await cryptoObj.subtle.decrypt(
     { name: 'AES-GCM', iv },
@@ -132,6 +131,6 @@ export async function decryptPayload<T = unknown>(
     ciphertextWithTag,
   );
 
-  const jsonString = new TextDecoder().decode(decryptedBuffer);
+  const jsonString = textDecoder.decode(decryptedBuffer);
   return JSON.parse(jsonString) as T;
 }

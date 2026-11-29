@@ -14,6 +14,8 @@ function getEncryptionSecret(): string {
 }
 
 let cachedKey: CryptoKey | null = null;
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 async function getCryptoKey(): Promise<CryptoKey> {
   if (cachedKey) return cachedKey;
@@ -27,8 +29,7 @@ async function getCryptoKey(): Promise<CryptoKey> {
     throw new Error('Web Crypto API is not available in current runtime');
   }
 
-  const enc = new TextEncoder();
-  const secretBytes = enc.encode(getEncryptionSecret());
+  const secretBytes = textEncoder.encode(getEncryptionSecret());
   // Derive deterministic 256-bit key using SHA-256
   const keyHash = await cryptoObj.subtle.digest('SHA-256', secretBytes);
 
@@ -87,7 +88,7 @@ export async function encryptPayload(data: unknown): Promise<string> {
   const key = await getCryptoKey();
   const iv = cryptoObj.getRandomValues(new Uint8Array(12)); // 96-bit IV
   const jsonString = JSON.stringify(data);
-  const plaintext = new TextEncoder().encode(jsonString);
+  const plaintext = textEncoder.encode(jsonString);
 
   const ciphertextWithTag = await cryptoObj.subtle.encrypt(
     { name: 'AES-GCM', iv },
@@ -122,8 +123,8 @@ export async function decryptPayload<T = unknown>(encryptedString: string): Prom
     throw new Error('Encrypted payload is malformed or too short');
   }
 
-  const iv = new Uint8Array(combined.subarray(0, 12)) as unknown as BufferSource;
-  const ciphertextWithTag = new Uint8Array(combined.subarray(12)) as unknown as BufferSource;
+  const iv = combined.subarray(0, 12) as unknown as BufferSource;
+  const ciphertextWithTag = combined.subarray(12) as unknown as BufferSource;
 
   const decryptedBuffer = await cryptoObj.subtle.decrypt(
     { name: 'AES-GCM', iv },
@@ -131,6 +132,6 @@ export async function decryptPayload<T = unknown>(encryptedString: string): Prom
     ciphertextWithTag,
   );
 
-  const jsonString = new TextDecoder().decode(decryptedBuffer);
+  const jsonString = textDecoder.decode(decryptedBuffer);
   return JSON.parse(jsonString) as T;
 }

@@ -18,6 +18,21 @@ export interface UpdateProfileDto {
   goal?: string;
 }
 
+const MEMBER_PACKAGE_SELECT = {
+  id: true,
+  totalSessions: true,
+  remainingSessions: true,
+  startDate: true,
+  endDate: true,
+  gymPackage: {
+    select: {
+      id: true,
+      title: true,
+      price: true,
+    },
+  },
+} as const;
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -128,20 +143,7 @@ export class UsersService {
               where: { isActive: true },
               orderBy: { startDate: 'desc' },
               take: 1,
-              select: {
-                id: true,
-                totalSessions: true,
-                remainingSessions: true,
-                startDate: true,
-                endDate: true,
-                gymPackage: {
-                  select: {
-                    id: true,
-                    title: true,
-                    price: true,
-                  },
-                },
-              },
+              select: MEMBER_PACKAGE_SELECT,
             },
             ptApplication: {
               select: {
@@ -199,20 +201,14 @@ export class UsersService {
         activePackage = await this.prisma.memberPackage.findFirst({
           where: { userId: user.id },
           orderBy: { startDate: 'desc' },
-          include: {
-            gymPackage: {
-              select: {
-                id: true,
-                title: true,
-                price: true,
-              },
-            },
-          },
+          select: MEMBER_PACKAGE_SELECT,
         });
       }
 
       if (!activePackage && assignedPt?.isApproved) {
-        let gymPkg = await this.prisma.gymPackage.findFirst();
+        let gymPkg = await this.prisma.gymPackage.findFirst({
+          select: { id: true },
+        });
         if (!gymPkg) {
           gymPkg = await this.prisma.gymPackage.create({
             data: {
@@ -222,6 +218,7 @@ export class UsersService {
               durationDays: 180,
               totalSessions: 36,
             },
+            select: { id: true },
           });
         }
         activePackage = await this.prisma.memberPackage.create({
@@ -233,15 +230,7 @@ export class UsersService {
             isActive: true,
             endDate: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000),
           },
-          include: {
-            gymPackage: {
-              select: {
-                id: true,
-                title: true,
-                price: true,
-              },
-            },
-          },
+          select: MEMBER_PACKAGE_SELECT,
         });
       }
 
@@ -526,44 +515,46 @@ export class UsersService {
     const calc = this.previewTDEE(dto);
 
     return this.prisma.$transaction(async (tx) => {
-      if (weight) {
-        await upsertRecentBodyMetric(tx, userId, { weight, height });
-      }
+      const [, , updatedUser] = await Promise.all([
+        weight
+          ? upsertRecentBodyMetric(tx, userId, { weight, height })
+          : Promise.resolve(null),
+        tx.nutritionTarget.create({
+          data: {
+            studentId: userId,
+            bmr: calc.bmr,
+            tdee: calc.tdee,
+            caloriesOffset:
+              caloriesOffset !== undefined
+                ? caloriesOffset
+                : calc.suggestedOffset,
+            targetCalo: calc.targetCalo,
+            targetProtein: calc.targetProtein,
+            targetCarbs: calc.targetCarbs,
+            targetFat: calc.targetFat,
+          },
+        }),
+        tx.user.update({
+          where: { id: userId },
+          data: {
+            ...rest,
+            targetWeight,
+            height,
+            dateOfBirth: dob,
+            bmr: calc.bmr,
+            tdee: calc.tdee,
+            bmi: calc.bmi,
+            goal: String(calc.goal),
+            caloriesOffset:
+              caloriesOffset !== undefined
+                ? caloriesOffset
+                : calc.suggestedOffset,
+            onboardingCompleted: true,
+          },
+        }),
+      ]);
 
-      await tx.nutritionTarget.create({
-        data: {
-          studentId: userId,
-          bmr: calc.bmr,
-          tdee: calc.tdee,
-          caloriesOffset:
-            caloriesOffset !== undefined
-              ? caloriesOffset
-              : calc.suggestedOffset,
-          targetCalo: calc.targetCalo,
-          targetProtein: calc.targetProtein,
-          targetCarbs: calc.targetCarbs,
-          targetFat: calc.targetFat,
-        },
-      });
-
-      return tx.user.update({
-        where: { id: userId },
-        data: {
-          ...rest,
-          targetWeight,
-          height,
-          dateOfBirth: dob,
-          bmr: calc.bmr,
-          tdee: calc.tdee,
-          bmi: calc.bmi,
-          goal: String(calc.goal),
-          caloriesOffset:
-            caloriesOffset !== undefined
-              ? caloriesOffset
-              : calc.suggestedOffset,
-          onboardingCompleted: true,
-        },
-      });
+      return updatedUser;
     });
   }
 
@@ -610,8 +601,23 @@ export class UsersService {
     }
     const existingUser = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: {
-        bodyMetrics: { orderBy: { recordedAt: 'desc' }, take: 1 },
+      select: {
+        height: true,
+        targetWeight: true,
+        gender: true,
+        activityLevel: true,
+        goal: true,
+        dateOfBirth: true,
+        caloriesOffset: true,
+        bodyMetrics: {
+          orderBy: { recordedAt: 'desc' },
+          take: 1,
+          select: {
+            weight: true,
+            bodyFat: true,
+            muscleMass: true,
+          },
+        },
       },
     });
 
@@ -685,37 +691,48 @@ export class UsersService {
       (dto.goal !== undefined && dto.goal !== existingUser?.goal);
 
     return this.prisma.$transaction(async (tx) => {
+      const sideEffects: Promise<unknown>[] = [];
       if (weightChanged || bodyFatChanged || muscleMassChanged) {
-        await upsertRecentBodyMetric(tx, userId, {
-          weight: effectiveWeight,
-          height: effectiveHeight,
-          bodyFat: dto.bodyFat !== undefined ? Number(dto.bodyFat) : undefined,
-          muscleMass:
-            dto.muscleMass !== undefined ? Number(dto.muscleMass) : undefined,
-        });
+        sideEffects.push(
+          upsertRecentBodyMetric(tx, userId, {
+            weight: effectiveWeight,
+            height: effectiveHeight,
+            bodyFat:
+              dto.bodyFat !== undefined ? Number(dto.bodyFat) : undefined,
+            muscleMass:
+              dto.muscleMass !== undefined ? Number(dto.muscleMass) : undefined,
+          }),
+        );
       }
       if (hasBiometricsChanged) {
-        await tx.nutritionTarget.create({
-          data: {
-            studentId: userId,
-            bmr: calc.bmr,
-            tdee: calc.tdee,
-            caloriesOffset:
-              existingUser?.caloriesOffset !== undefined
-                ? existingUser.caloriesOffset
-                : calc.suggestedOffset,
-            targetCalo: calc.targetCalo,
-            targetProtein: calc.targetProtein,
-            targetCarbs: calc.targetCarbs,
-            targetFat: calc.targetFat,
-          },
-        });
+        sideEffects.push(
+          tx.nutritionTarget.create({
+            data: {
+              studentId: userId,
+              bmr: calc.bmr,
+              tdee: calc.tdee,
+              caloriesOffset:
+                existingUser?.caloriesOffset !== undefined
+                  ? existingUser.caloriesOffset
+                  : calc.suggestedOffset,
+              targetCalo: calc.targetCalo,
+              targetProtein: calc.targetProtein,
+              targetCarbs: calc.targetCarbs,
+              targetFat: calc.targetFat,
+            },
+          }),
+        );
       }
 
-      return tx.user.update({
-        where: { id: userId },
-        data: updateData,
-      });
+      const [, updatedUser] = await Promise.all([
+        Promise.all(sideEffects),
+        tx.user.update({
+          where: { id: userId },
+          data: updateData,
+        }),
+      ]);
+
+      return updatedUser;
     });
   }
 }

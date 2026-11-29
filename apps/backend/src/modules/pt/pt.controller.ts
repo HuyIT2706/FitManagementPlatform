@@ -255,8 +255,10 @@ export class PtController {
   async getStudentDetail(
     @Request() req: RequestWithUser,
     @Param('id') id: string,
+    @Query('lite') lite?: string,
   ) {
-    return this.ptService.getStudentDetail(id, req.user.sub);
+    const isLite = lite === '1' || lite === 'true';
+    return this.ptService.getStudentDetail(id, req.user.sub, isLite);
   }
 
   @Post('check-in/:sessionId')

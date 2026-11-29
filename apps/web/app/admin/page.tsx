@@ -1,10 +1,9 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
-import apiClient from '../../api/axios';
 import { toast } from '../../utils/toast';
-import type { AdminAnalyticsData } from '../../interface';
+import { useAdminAnalytics } from '../../hooks/swr';
 import AdminAnalyticsHeader from './components/AdminAnalyticsHeader';
 import AdminAnalyticsHeroMetrics from './components/AdminAnalyticsHeroMetrics';
 import AdminGoalDistributionCard from './components/AdminGoalDistributionCard';
@@ -14,29 +13,18 @@ import AdminRecentApplicationsCard from './components/AdminRecentApplicationsCar
 import AppLoading from '../../components/ui/AppLoading';
 
 const AdminAnalyticsOverview = () => {
-  const [data, setData] = useState<AdminAnalyticsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data, isLoading, mutate } = useAdminAnalytics({
+    onError: (err) => {
+      console.error('Error loading analytics:', err);
+      toast.error('Không thể tải dữ liệu báo cáo thống kê');
+    },
+  });
 
-  const fetchAnalytics = () => {
-    setLoading(true);
-    apiClient
-      .get<AdminAnalyticsData>('/admin/analytics', { timeout: 15000 })
-      .then((res) => {
-        setData(res.data);
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error('Error loading analytics:', err);
-        setLoading(false);
-        toast.error('Không thể tải dữ liệu báo cáo thống kê');
-      });
+  const handleRefresh = () => {
+    void mutate();
   };
 
-  useEffect(() => {
-    fetchAnalytics();
-  }, []);
-
-  if (loading) {
+  if (isLoading) {
     return <AppLoading message="Đang tổng hợp dữ liệu báo cáo hệ thống..." />;
   }
 
@@ -51,7 +39,7 @@ const AdminAnalyticsOverview = () => {
           Hệ thống gặp sự cố khi kết nối hoặc máy chủ đang phản hồi chậm. Vui lòng thử lại.
         </p>
         <button
-          onClick={fetchAnalytics}
+          onClick={handleRefresh}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold shadow-md shadow-emerald-500/20 transition-all active:scale-95 cursor-pointer"
         >
           <RefreshCw size={14} />
@@ -66,7 +54,7 @@ const AdminAnalyticsOverview = () => {
   return (
     <div className="space-y-4 sm:space-y-6 md:space-y-8" suppressHydrationWarning>
       {/* Component 1: Header & Refresh Action */}
-      <AdminAnalyticsHeader onRefresh={fetchAnalytics} />
+      <AdminAnalyticsHeader onRefresh={handleRefresh} />
 
       {/* Component 2: 8 Bento Metric Cards */}
       <AdminAnalyticsHeroMetrics overview={overview} />

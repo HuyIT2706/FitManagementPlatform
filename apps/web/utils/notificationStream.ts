@@ -2,7 +2,10 @@
 
 import { mutate } from 'swr';
 import { API_BASE_URL, getValidAccessToken } from '../api/axios';
-import type { NotificationItem } from '../interface';
+import type {
+  NotificationsSnapshot,
+  RealtimeNotificationEvent,
+} from '../interface';
 import { toast } from './toast';
 import {
   broadcastSync,
@@ -12,17 +15,11 @@ import {
 } from './realtimeSync';
 import { parseSseBuffer } from './sseParser';
 
-interface NotificationsSnapshot {
-  notifications: NotificationItem[];
-  unreadCount: number;
-}
-
-interface RealtimeStreamPayload {
-  event?: 'notification' | 'sync';
-  notification?: NotificationItem;
+type RealtimeStreamPayload = Partial<
+  Omit<RealtimeNotificationEvent, 'syncType'>
+> & {
   syncType?: SyncEventType;
-  type?: string;
-}
+};
 
 function handleRealtimeEvent(eventName: string, rawData: string): void {
   if (eventName === 'connected') return;

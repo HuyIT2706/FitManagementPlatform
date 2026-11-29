@@ -6,7 +6,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter, usePathname } from 'next/navigation';
 import { LogOut, User, ChevronDown, ShieldCheck, Sun, Moon, Home, Calendar, Users, BookOpen, Dumbbell, History } from 'lucide-react';
-import LogoApp from '../../assets/imgs/logoApp.jpg';
 import type { HeaderProps } from '../../interface';
 import { getAvatarUrl } from '../../utils/avatar';
 import { useTheme } from '../../context/ThemeContext';
@@ -101,8 +100,10 @@ const Header = ({ userData, onLogout }: HeaderProps) => {
         >
           <div className="w-10 h-10 rounded-xl overflow-hidden border border-slate-200 dark:border-white/15 bg-slate-100 dark:bg-white/5 flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform">
             <Image
-              src={LogoApp}
+              src="/logoApp.jpg"
               alt="NutriCore Logo"
+              width={40}
+              height={40}
               className="w-full h-full object-cover"
               priority
             />
@@ -263,8 +264,10 @@ const Header = ({ userData, onLogout }: HeaderProps) => {
         >
           <div className="w-9 h-9 rounded-xl overflow-hidden border border-slate-200 dark:border-white/15 bg-slate-100 dark:bg-white/5 flex items-center justify-center shrink-0 shadow-sm">
             <Image
-              src={LogoApp}
+              src="/logoApp.jpg"
               alt="NutriCore Logo"
+              width={36}
+              height={36}
               className="w-full h-full object-cover"
               priority
             />

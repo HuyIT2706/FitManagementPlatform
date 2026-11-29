@@ -12,7 +12,6 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { Suspense, useState } from 'react';
-import LogoApp from '../../assets/imgs/logoApp.jpg';
 import apiClient from '../../api/axios';
 import { toast } from '../../utils/toast';
 import { isAxiosError } from 'axios';
@@ -177,7 +176,7 @@ function InviteContent() {
         <div className="flex flex-col items-center space-y-3">
           <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-lg border border-outline/50 flex items-center justify-center bg-black/40">
             <Image
-              src={LogoApp}
+              src="/logoApp.jpg"
               alt="NutriCore Logo"
               width={64}
               height={64}

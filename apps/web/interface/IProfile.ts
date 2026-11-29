@@ -1,4 +1,7 @@
+import type { AssignedPtInfo } from '@repo/types';
 import type { UserDataHome } from './IHome';
+
+export type { AssignedPtInfo } from '@repo/types';
 
 export interface ProfileHeaderCardProps {
   userData: UserDataHome | null;
@@ -7,16 +10,7 @@ export interface ProfileHeaderCardProps {
 }
 
 export interface PtCoachBindCardProps {
-  assignedPt?: {
-    id?: string;
-    fullName?: string;
-    avatarUrl?: string | null;
-    phone?: string | null;
-    email?: string;
-    status?: 'PENDING' | 'APPROVED' | 'REJECTED';
-    isApproved?: boolean;
-    isPending?: boolean;
-  } | null;
+  assignedPt?: AssignedPtInfo | null;
   fallbackCoachName?: string | null;
   onBindSuccess?: () => void;
 }

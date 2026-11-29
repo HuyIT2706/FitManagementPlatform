@@ -2,7 +2,6 @@
 
 import React from 'react';
 import Image from 'next/image';
-import LogoApp from '../../assets/imgs/logoApp.jpg';
 import type { AppLoadingProps } from '../../interface';
 
 const AppLoading = ({
@@ -14,6 +13,7 @@ const AppLoading = ({
   const isLg = size === 'lg';
 
   const logoSize = isSm ? 'w-8 h-8' : isLg ? 'w-16 h-16' : 'w-12 h-12';
+  const logoPx = isSm ? 32 : isLg ? 64 : 48;
   const spinnerSize = isSm ? 'w-12 h-12' : isLg ? 'w-24 h-24' : 'w-16 h-16';
 
   const content = (
@@ -26,8 +26,10 @@ const AppLoading = ({
         {/* Inner Logo */}
         <div className={`relative ${logoSize} rounded-full overflow-hidden border border-white/20 shadow-[0_0_20px_rgba(16,185,129,0.35)] shrink-0 animate-pulse`}>
           <Image
-            src={LogoApp}
+            src="/logoApp.jpg"
             alt="NutriCore Loading"
+            width={logoPx}
+            height={logoPx}
             className="w-full h-full object-cover"
             priority
           />

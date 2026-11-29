@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState, useMemo, Suspense } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { ModalLoadingOverlay } from '@repo/ui';
 import Header from '../../components/ui/Header';
 import BottomNavBar from '../../components/navigation/BottomNavBar';
-import AppLoading from '../../components/ui/AppLoading';
 import AccessDenied from '../../components/ui/AccessDenied';
 import { Loader2 } from 'lucide-react';
 import type { MealSlotConfig } from '../../interface';
@@ -25,8 +26,20 @@ import CalendarStrip from './components/CalendarStrip';
 import DailyFuelHeroCard from './components/DailyFuelHeroCard';
 import MacroCards from './components/MacroCards';
 import DailyMealGrid from './components/DailyMealGrid';
-import LogBurnedCaloriesModal from '../../components/nutrition/LogBurnedCaloriesModal';
 import HomeLoading from './loading';
+
+const LogBurnedCaloriesModal = dynamic(
+  () => import('../../components/nutrition/LogBurnedCaloriesModal'),
+  {
+    ssr: false,
+    loading: () => (
+      <ModalLoadingOverlay
+        zIndexClassName="z-[70]"
+        spinnerClassName="border-orange-500"
+      />
+    ),
+  },
+);
 
 const HomeContent = () => {
   const router = useRouter();
@@ -34,11 +47,16 @@ const HomeContent = () => {
   const dateQuery = searchParams.get('date');
   const isSavingQuery = searchParams.get('saving') === 'true';
 
+  const [mounted, setMounted] = useState(false);
   const { data: userData, isLoading: userLoading } = useCurrentUser();
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [currentMonday, setCurrentMonday] = useState<Date>(() => getMonday(new Date()));
   const [isSavingMeal, setIsSavingMeal] = useState(isSavingQuery);
   const [isBurnModalOpen, setIsBurnModalOpen] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Sync date from URL if user is redirected after saving meal
   useEffect(() => {
@@ -180,8 +198,71 @@ const HomeContent = () => {
     }
   };
 
-  if (userLoading && !userData) {
-    return <AppLoading fullScreen size="lg" message="Đang nạp dữ liệu dinh dưỡng hôm nay..." />;
+  if (!mounted || (userLoading && !userData)) {
+    return (
+      <div className="min-h-screen bg-background pb-32 text-on-surface">
+        <Header userData={mounted ? userData : null} onLogout={handleLogout} />
+
+        <main className="max-w-7xl mx-auto px-container-padding md:mt-8 space-y-6 pt-4 animate-pulse">
+          {/* Calendar Strip Skeleton */}
+          <div className="h-20 rounded-2xl bg-surface-container/40 border border-white/5 p-4 flex items-center justify-between gap-2">
+            {Array.from({ length: 7 }).map((_, i) => (
+              <div key={i} className="flex-1 h-12 rounded-xl bg-white/5" />
+            ))}
+          </div>
+
+          {/* Bento Grid Skeleton */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-gutter">
+            {/* Hero Fuel Card Skeleton */}
+            <div className="md:col-span-8 h-80 rounded-3xl bg-surface-container/50 border border-white/5 p-6 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="h-4 w-32 rounded bg-white/10" />
+                <div className="h-10 w-48 rounded bg-white/15" />
+              </div>
+              <div className="flex items-center justify-center">
+                <div className="w-36 h-36 rounded-full border-8 border-white/5 bg-white/5" />
+              </div>
+              <div className="h-4 w-40 rounded bg-white/10" />
+            </div>
+
+            {/* Macro Cards Skeleton */}
+            <div className="md:col-span-4 flex flex-col gap-4">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-24 rounded-2xl bg-surface-container/40 border border-white/5 p-4 flex items-center justify-between"
+                >
+                  <div className="space-y-2">
+                    <div className="h-3 w-20 rounded bg-white/10" />
+                    <div className="h-5 w-16 rounded bg-white/15" />
+                  </div>
+                  <div className="w-12 h-12 rounded-xl bg-white/10" />
+                </div>
+              ))}
+            </div>
+
+            {/* Daily Meal Grid Skeleton */}
+            <div className="col-span-1 md:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-44 rounded-2xl bg-surface-container/30 border border-white/5 p-5 space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="h-4 w-24 rounded bg-white/10" />
+                    <div className="w-8 h-8 rounded-lg bg-white/5" />
+                  </div>
+                  <div className="h-6 w-20 rounded bg-white/15" />
+                  <div className="h-3 w-32 rounded bg-white/5" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </main>
+
+        <BottomNavBar activeTab="diary" />
+      </div>
+    );
   }
 
   if (userData && userData.role !== 'USER') {
@@ -294,13 +375,15 @@ const HomeContent = () => {
         </div>
       </main>
 
-      <LogBurnedCaloriesModal
-        isOpen={isBurnModalOpen}
-        onClose={() => setIsBurnModalOpen(false)}
-        selectedDateStr={selectedDateFormattedStr}
-        userWeightKg={userData?.weight ?? userData?.initialWeight}
-        onSaved={() => void mutateDaily()}
-      />
+      {isBurnModalOpen && (
+        <LogBurnedCaloriesModal
+          isOpen={isBurnModalOpen}
+          onClose={() => setIsBurnModalOpen(false)}
+          selectedDateStr={selectedDateFormattedStr}
+          userWeightKg={userData?.weight ?? userData?.initialWeight}
+          onSaved={() => void mutateDaily()}
+        />
+      )}
 
       <BottomNavBar activeTab="diary" />
     </div>

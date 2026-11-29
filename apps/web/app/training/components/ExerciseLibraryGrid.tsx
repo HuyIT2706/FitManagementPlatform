@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ExerciseItem, ExerciseLibraryGridProps } from '../../../interface';
+import { prefetchExerciseDetail } from '../../../hooks/swr';
 import {
   formatEquipmentLabel,
   formatLevelLabel,
@@ -254,6 +255,8 @@ const ExerciseLibraryGrid = ({
                 <article
                   key={exercise.id}
                   onClick={() => onSelectExercise(exercise)}
+                  onMouseEnter={() => prefetchExerciseDetail(exercise.id)}
+                  onFocus={() => prefetchExerciseDetail(exercise.id)}
                   className="group rounded-3xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#121a15] overflow-hidden shadow-2xs hover:shadow-md hover:border-[#84cc16] dark:hover:border-lime-400/50 transition-all cursor-pointer flex flex-col"
                 >
                   {/* Image Stage with 2-frame hover transition */}

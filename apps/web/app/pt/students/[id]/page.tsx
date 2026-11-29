@@ -1,48 +1,79 @@
 'use client';
  
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, UserX } from 'lucide-react';
-import Header from '../../../../components/ui/Header';
-import PTBottomNavBar from '../../../../components/navigation/PTBottomNavBar';
-import AppLoading from '../../../../components/ui/AppLoading';
+import { ModalLoadingOverlay } from '@repo/ui';
 import apiClient from '../../../../api/axios';
-import type { UserDataHome } from '../../../../interface';
 import type {
   AssignedExerciseItem,
   InBodyHistoryPoint,
-  PTStudentDetail,
 } from '@repo/types';
 import type { ExerciseItem } from '../../../../interface';
 import { toast } from '../../../../utils/toast';
 import { broadcastSync } from '../../../../utils/realtimeSync';
+import { useCurrentUser, usePtStudentDetail } from '../../../../hooks/swr';
 
 import dynamic from 'next/dynamic';
-import AccessDenied from '../../../../components/ui/AccessDenied';
-import PtPendingApproval from '../../../../components/ui/PtPendingApproval';
-import { performLogout } from '../../../../utils/logout';
 import StudentHeaderHero from './components/StudentHeaderHero';
 import StudentWorkoutTab from './components/StudentWorkoutTab';
 import StudentNutritionTab from './components/StudentNutritionTab';
 import StudentInbodyTab from './components/StudentInbodyTab';
+import StudentDetailLoading from './loading';
 
 const EditSessionModal = dynamic(() => import('./components/EditSessionModal'), {
   ssr: false,
+  loading: () => (
+    <ModalLoadingOverlay
+      zIndexClassName="z-[200]"
+      spinnerClassName="border-primary"
+      backdropClassName="bg-black/60 backdrop-blur-xs"
+    />
+  ),
 });
 const ExerciseSelectionModal = dynamic(
   () => import('./components/ExerciseSelectionModal'),
-  { ssr: false }
+  {
+    ssr: false,
+    loading: () => (
+      <ModalLoadingOverlay
+        zIndexClassName="z-[200]"
+        spinnerClassName="border-primary"
+        backdropClassName="bg-black/60 backdrop-blur-xs"
+      />
+    ),
+  },
 );
+
+const normalizePrescribedMealLines = (text?: string | null) => {
+  if (!text) return '';
+  return text
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('+ ')) {
+        return trimmed.replace(/^\+\s+/, '(+) ');
+      }
+      return line;
+    })
+    .join('\n');
+};
 
 const PTStudentDetailPage = () => {
   const routeParams = useParams();
   const studentId = (routeParams?.id as string) || '';
 
-  const [userData, setUserData] = useState<UserDataHome | null>(null);
-  const [studentDetail, setStudentDetail] = useState<PTStudentDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const { data: userData, isLoading: userLoading } = useCurrentUser();
+  const {
+    data: studentDetail,
+    error: studentError,
+    isLoading: studentLoading,
+    mutate: mutateStudentDetail,
+  } = usePtStudentDetail(studentId || null);
+
+  const hydratedStudentIdRef = useRef<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'workout' | 'nutrition' | 'inbody'>('workout');
 
   // Workout assignment local state
@@ -84,80 +115,56 @@ const PTStudentDetailPage = () => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    Promise.all([
-      apiClient.get<UserDataHome>('/users/me'),
-      apiClient.get<PTStudentDetail>(`/pt/students/${studentId}`),
-    ])
-      .then(([userRes, studentRes]) => {
-        setUserData(userRes.data);
-        setStudentDetail(studentRes.data);
-        setAssignedExercises(studentRes.data.assignedExercises || []);
-        const tCalo =
-          studentRes.data.targetCalories ??
-          studentRes.data.nutritionTarget?.targetCalories ??
-          0;
-        const tProtein =
-          studentRes.data.targetProtein ??
-          studentRes.data.nutritionTarget?.proteinGrams ??
-          0;
-        const tCarbs =
-          studentRes.data.targetCarbs ??
-          studentRes.data.nutritionTarget?.carbsGrams ??
-          0;
-        const tFat =
-          studentRes.data.targetFat ??
-          studentRes.data.nutritionTarget?.fatGrams ??
-          0;
+    setMounted(true);
+  }, []);
 
-        setTargetCalories(tCalo);
-        setTargetProtein(tProtein);
-        setTargetCarbs(tCarbs);
-        setTargetFat(tFat);
+  useEffect(() => {
+    if (!studentDetail || studentDetail.id !== studentId) return;
+    if (hydratedStudentIdRef.current === studentDetail.id) return;
+    hydratedStudentIdRef.current = studentDetail.id;
 
-        setEditTotalSessions(studentRes.data.totalSessions ?? 0);
-        setEditRemainingSessions(studentRes.data.remainingSessions ?? 0);
-        setEditPackageName(studentRes.data.packageName || '');
+    setAssignedExercises(studentDetail.assignedExercises || []);
+    const tCalo =
+      studentDetail.targetCalories ??
+      studentDetail.nutritionTarget?.targetCalories ??
+      0;
+    const tProtein =
+      studentDetail.targetProtein ??
+      studentDetail.nutritionTarget?.proteinGrams ??
+      0;
+    const tCarbs =
+      studentDetail.targetCarbs ??
+      studentDetail.nutritionTarget?.carbsGrams ??
+      0;
+    const tFat =
+      studentDetail.targetFat ??
+      studentDetail.nutritionTarget?.fatGrams ??
+      0;
 
-        if (studentRes.data.bodyMetrics) {
-          setInbodyWeight(studentRes.data.bodyMetrics.weightKg ?? 0);
-          setInbodyHeight(studentRes.data.bodyMetrics.heightCm ?? 0);
-          setInbodyFat(studentRes.data.bodyMetrics.bodyFatPercent ?? 0);
-          setInbodyMuscle(studentRes.data.bodyMetrics.muscleMassKg ?? 0);
-        }
+    setTargetCalories(tCalo);
+    setTargetProtein(tProtein);
+    setTargetCarbs(tCarbs);
+    setTargetFat(tFat);
 
-        if (studentRes.data.prescribedMealPlan) {
-          const normalizeMealLines = (text?: string | null) => {
-            if (!text) return '';
-            return text
-              .split('\n')
-              .map((line) => {
-                const trimmed = line.trim();
-                if (trimmed.startsWith('+ ')) {
-                  return trimmed.replace(/^\+\s+/, '(+) ');
-                }
-                return line;
-              })
-              .join('\n');
-          };
+    setEditTotalSessions(studentDetail.totalSessions ?? 0);
+    setEditRemainingSessions(studentDetail.remainingSessions ?? 0);
+    setEditPackageName(studentDetail.packageName || '');
 
-          setBreakfastText(normalizeMealLines(studentRes.data.prescribedMealPlan.breakfast));
-          setLunchText(normalizeMealLines(studentRes.data.prescribedMealPlan.lunch));
-          setDinnerText(normalizeMealLines(studentRes.data.prescribedMealPlan.dinner));
-          setSnackText(normalizeMealLines(studentRes.data.prescribedMealPlan.snack));
-          setNutritionNote(studentRes.data.prescribedMealPlan.note || '');
-        }
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error(err);
-        setError('Không tìm thấy thông tin hoặc bạn chưa được liên kết với học viên này.');
-        setLoading(false);
-      });
-  }, [studentId]);
+    if (studentDetail.bodyMetrics) {
+      setInbodyWeight(studentDetail.bodyMetrics.weightKg ?? 0);
+      setInbodyHeight(studentDetail.bodyMetrics.heightCm ?? 0);
+      setInbodyFat(studentDetail.bodyMetrics.bodyFatPercent ?? 0);
+      setInbodyMuscle(studentDetail.bodyMetrics.muscleMassKg ?? 0);
+    }
 
-  const handleLogout = () => {
-    performLogout();
-  };
+    if (studentDetail.prescribedMealPlan) {
+      setBreakfastText(normalizePrescribedMealLines(studentDetail.prescribedMealPlan.breakfast));
+      setLunchText(normalizePrescribedMealLines(studentDetail.prescribedMealPlan.lunch));
+      setDinnerText(normalizePrescribedMealLines(studentDetail.prescribedMealPlan.dinner));
+      setSnackText(normalizePrescribedMealLines(studentDetail.prescribedMealPlan.snack));
+      setNutritionNote(studentDetail.prescribedMealPlan.note || '');
+    }
+  }, [studentDetail, studentId]);
 
   const handleSelectExerciseFromModal = (ex: ExerciseItem) => {
     setNewExId(ex.id);
@@ -211,10 +218,13 @@ const PTStudentDetailPage = () => {
       .then(() => {
         setSaving(false);
         if (studentDetail) {
-          setStudentDetail({
-            ...studentDetail,
-            assignedExercises,
-          });
+          void mutateStudentDetail(
+            {
+              ...studentDetail,
+              assignedExercises,
+            },
+            { revalidate: false },
+          );
         }
         broadcastSync('WORKOUT_UPDATED');
         toast.success('Lưu & Giao giáo án tập luyện thành công!');
@@ -249,26 +259,29 @@ const PTStudentDetailPage = () => {
       .then(() => {
         setSaving(false);
         if (studentDetail) {
-          setStudentDetail({
-            ...studentDetail,
-            targetCalories,
-            targetProtein,
-            targetCarbs,
-            targetFat,
-            nutritionTarget: {
+          void mutateStudentDetail(
+            {
+              ...studentDetail,
               targetCalories,
-              proteinGrams: targetProtein,
-              carbsGrams: targetCarbs,
-              fatGrams: targetFat,
+              targetProtein,
+              targetCarbs,
+              targetFat,
+              nutritionTarget: {
+                targetCalories,
+                proteinGrams: targetProtein,
+                carbsGrams: targetCarbs,
+                fatGrams: targetFat,
+              },
+              prescribedMealPlan: {
+                breakfast: breakfastText,
+                lunch: lunchText,
+                dinner: dinnerText,
+                snack: snackText,
+                note: nutritionNote,
+              },
             },
-            prescribedMealPlan: {
-              breakfast: breakfastText,
-              lunch: lunchText,
-              dinner: dinnerText,
-              snack: snackText,
-              note: nutritionNote,
-            },
-          });
+            { revalidate: false },
+          );
         }
         broadcastSync('MEAL_PLAN_UPDATED');
         toast.success('Lưu thực đơn & mục tiêu dinh dưỡng thành công!');
@@ -348,18 +361,21 @@ const PTStudentDetailPage = () => {
             }
           }
 
-          setStudentDetail({
-            ...studentDetail,
-            targetWeight: updatedTarget,
-            bodyMetrics: {
-              weightKg: inbodyWeight,
-              heightCm: inbodyHeight,
-              bodyFatPercent: inbodyFat,
-              muscleMassKg: inbodyMuscle,
-              updatedAt: updatedDate,
+          void mutateStudentDetail(
+            {
+              ...studentDetail,
+              targetWeight: updatedTarget,
+              bodyMetrics: {
+                weightKg: inbodyWeight,
+                heightCm: inbodyHeight,
+                bodyFatPercent: inbodyFat,
+                muscleMassKg: inbodyMuscle,
+                updatedAt: updatedDate,
+              },
+              bodyMetricsHistory: updatedHistory,
             },
-            bodyMetricsHistory: updatedHistory,
-          });
+            { revalidate: false },
+          );
         }
         broadcastSync('PROFILE_UPDATED');
         toast.success('Đã cập nhật chỉ số InBody mới thành công!');
@@ -396,12 +412,15 @@ const PTStudentDetailPage = () => {
         setSaving(false);
         setIsEditSessionModalOpen(false);
         if (studentDetail) {
-          setStudentDetail({
-            ...studentDetail,
-            totalSessions: editTotalSessions,
-            remainingSessions: editRemainingSessions,
-            packageName: editPackageName,
-          });
+          void mutateStudentDetail(
+            {
+              ...studentDetail,
+              totalSessions: editTotalSessions,
+              remainingSessions: editRemainingSessions,
+              packageName: editPackageName,
+            },
+            { revalidate: false },
+          );
         }
         broadcastSync('PT_BIND_UPDATED');
         toast.success('Đã cập nhật số buổi & gói tập cho học viên thành công!');
@@ -413,61 +432,49 @@ const PTStudentDetailPage = () => {
       });
   };
 
-  if (loading) {
-    return <AppLoading fullScreen size="lg" message="Đang nạp hồ sơ học viên..." />;
+  const isLoading =
+    !mounted ||
+    (userLoading && !userData) ||
+    !userData ||
+    (Boolean(studentId) &&
+      studentLoading &&
+      (!studentDetail || studentDetail.id !== studentId) &&
+      !studentError);
+
+  if (isLoading) {
+    return <StudentDetailLoading />;
   }
 
-  if (userData && userData.role !== 'PT') {
+  if (studentError || !studentDetail) {
     return (
-      <AccessDenied
-        requiredRole="PT"
-        currentUser={userData}
-        onLogout={handleLogout}
-        title="Không Có Quyền Huấn Luyện Viên"
-        message="Khu vực này dành riêng cho Huấn luyện viên (PT) quản lý học viên và giáo án. Tài khoản của bạn không có quyền truy cập."
-      />
-    );
-  }
-
-  if (userData && userData.role === 'PT' && userData.isApprovedPt === false) {
-    return <PtPendingApproval currentUser={userData} onLogout={handleLogout} />;
-  }
-
-  if (error || !studentDetail) {
-    return (
-      <div className="min-h-screen bg-background pb-32 text-on-surface">
-        <Header userData={userData} onLogout={handleLogout} />
-        <main className="max-w-xl mx-auto px-container-padding mt-12 space-y-6 text-center">
-          <div className="bento-card p-8 rounded-3xl border border-white/10 space-y-4">
-            <UserX className="w-12 h-12 text-amber-400 mx-auto" />
-            <h3 className="text-xl font-bold text-white">Không tìm thấy học viên</h3>
-            <p className="text-sm text-on-surface-variant">
-              {error || 'Học viên này có thể không tồn tại hoặc đã bị hủy liên kết.'}
-            </p>
-            <div className="pt-3 flex justify-center">
-              <Link
-                href="/pt/students"
-                aria-label="Quay lại danh sách học viên"
-                title="Quay lại danh sách học viên"
-                className="w-11 h-11 rounded-full border border-white/15 bg-surface-dark/80 hover:bg-white/10 hover:border-primary/60 text-white flex items-center justify-center transition-all duration-200 shadow-sm group active:scale-95 cursor-pointer"
-              >
-                <ArrowLeft className="w-5 h-5 text-on-surface-variant group-hover:text-primary transition-colors" />
-              </Link>
-            </div>
+      <main className="max-w-xl mx-auto px-container-padding mt-12 space-y-6 text-center">
+        <div className="bento-card p-8 rounded-3xl border border-white/10 space-y-4">
+          <UserX className="w-12 h-12 text-amber-400 mx-auto" />
+          <h3 className="text-xl font-bold text-white">Không tìm thấy học viên</h3>
+          <p className="text-sm text-on-surface-variant">
+            {studentError
+              ? 'Không tìm thấy thông tin hoặc bạn chưa được liên kết với học viên này.'
+              : 'Học viên này có thể không tồn tại hoặc đã bị hủy liên kết.'}
+          </p>
+          <div className="pt-3 flex justify-center">
+            <Link
+              href="/pt/students"
+              aria-label="Quay lại danh sách học viên"
+              title="Quay lại danh sách học viên"
+              className="w-11 h-11 rounded-full border border-white/15 bg-surface-dark/80 hover:bg-white/10 hover:border-primary/60 text-white flex items-center justify-center transition-all duration-200 shadow-sm group active:scale-95 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5 text-on-surface-variant group-hover:text-primary transition-colors" />
+            </Link>
           </div>
-        </main>
-        <PTBottomNavBar activeTab="students" />
-      </div>
+        </div>
+      </main>
     );
   }
 
   const historyPoints = studentDetail.bodyMetricsHistory || [];
 
   return (
-    <div className="min-h-screen bg-background pb-32 text-on-surface">
-      <Header userData={userData} onLogout={handleLogout} />
-
-      <main className="max-w-6xl mx-auto px-container-padding mt-4 md:mt-8 space-y-6">
+    <main className="max-w-6xl mx-auto px-container-padding mt-4 md:mt-8 space-y-6">
         {/* Back Button */}
         <div>
           <Link
@@ -604,30 +611,31 @@ const PTStudentDetailPage = () => {
         )}
 
         {/* Component 5: Modal Sửa Số Buổi & Gói Tập */}
-        <EditSessionModal
-          isOpen={isEditSessionModalOpen}
-          packageName={editPackageName}
-          totalSessions={editTotalSessions}
-          remainingSessions={editRemainingSessions}
-          saving={saving}
-          onClose={() => setIsEditSessionModalOpen(false)}
-          onPackageNameChange={setEditPackageName}
-          onTotalSessionsChange={setEditTotalSessions}
-          onRemainingSessionsChange={setEditRemainingSessions}
-          onSaveSessions={handleSaveStudentSessions}
-        />
+        {isEditSessionModalOpen && (
+          <EditSessionModal
+            isOpen={isEditSessionModalOpen}
+            packageName={editPackageName}
+            totalSessions={editTotalSessions}
+            remainingSessions={editRemainingSessions}
+            saving={saving}
+            onClose={() => setIsEditSessionModalOpen(false)}
+            onPackageNameChange={setEditPackageName}
+            onTotalSessionsChange={setEditTotalSessions}
+            onRemainingSessionsChange={setEditRemainingSessions}
+            onSaveSessions={handleSaveStudentSessions}
+          />
+        )}
 
         {/* Modal Chọn Bài Tập Từ Thư Viện CSDL Chung */}
-        <ExerciseSelectionModal
-          isOpen={isExerciseModalOpen}
-          onClose={() => setIsExerciseModalOpen(false)}
-          onSelectExercise={handleSelectExerciseFromModal}
-          currentSelectedName={newExName}
-        />
+        {isExerciseModalOpen && (
+          <ExerciseSelectionModal
+            isOpen={isExerciseModalOpen}
+            onClose={() => setIsExerciseModalOpen(false)}
+            onSelectExercise={handleSelectExerciseFromModal}
+            currentSelectedName={newExName}
+          />
+        )}
       </main>
-
-      <PTBottomNavBar activeTab="students" />
-    </div>
   );
 };
 
