@@ -14,7 +14,7 @@ import apiClient from "../../../api/axios";
 import type { PTSessionItem } from "@repo/types";
 import { formatYYYYMMDD, isSameDay, MONTH_NAMES_VI } from "../../../utils/date";
 import { toast } from "../../../utils/toast";
-import { broadcastSync, subscribeSync } from "../../../utils/realtimeSync";
+import { broadcastSync } from "../../../utils/realtimeSync";
 
 import dynamic from "next/dynamic";
 import PtScheduleMonthGrid from "./components/PtScheduleMonthGrid";
@@ -103,15 +103,11 @@ const PTSchedulePage = () => {
     endQueryStr,
   );
 
-  useEffect(() => {
-    const unsubscribe = subscribeSync((event) => {
-      if (event === "SCHEDULE_UPDATED" || event === "PT_BIND_UPDATED") {
-        mutateSchedule();
-        mutatePt();
-      }
-    });
-    return unsubscribe;
-  }, [mutateSchedule, mutatePt]);
+  const studentsList = useMemo(() => ptData?.students || [], [ptData?.students]);
+  const studentAvatarMap = useMemo(
+    () => new Map(studentsList.map((s) => [s.id, s.avatarUrl])),
+    [studentsList],
+  );
 
   const handleCheckIn = (sessionId: string) => {
     setCheckedSessions((prev) => ({ ...prev, [sessionId]: true }));
@@ -202,8 +198,7 @@ const PTSchedulePage = () => {
       const sessionDate =
         newSession.scheduledDate || formatYYYYMMDD(addModalDefaultDate);
       toast.success(`Đã thêm ca dạy ngày ${sessionDate} cho ${studentName}!`);
-      mutateSchedule();
-      mutatePt();
+      broadcastSync("SCHEDULE_UPDATED");
     } catch (err) {
       console.error("Lỗi khi lưu ca dạy:", err);
       toast.error("Không thể lưu ca dạy vào hệ thống!");
@@ -274,12 +269,20 @@ const PTSchedulePage = () => {
         }
       }
 
+      const resolvedStudentAvatar =
+        (session.studentAvatar &&
+        session.studentAvatar !== "/default-avatar.svg"
+          ? session.studentAvatar
+          : studentAvatarMap.get(session.studentId)) ||
+        session.studentAvatar ||
+        "/default-avatar.svg";
+
       return {
         id: session.id,
         startTime: startTimeStr,
         endTime: endTimeStr,
         studentName: session.studentName,
-        studentAvatar: session.studentAvatar,
+        studentAvatar: resolvedStudentAvatar,
         packageName: "Gói PT 1:1 VIP",
         sessionNumber: `Buổi ${session.remainingSessions} / ${session.totalSessions}`,
         workoutName: session.workoutName || "Giáo Án Tập Luyện 1:1",
@@ -292,7 +295,6 @@ const PTSchedulePage = () => {
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
 
   const monthYearLabel = `${MONTH_NAMES_VI[viewMonthDate.getMonth()]}, ${viewMonthDate.getFullYear()}`;
-  const studentsList = ptData?.students || [];
   const selectedStudentObj = studentsList.find((s) => s.id === filterStudentId);
 
   return (

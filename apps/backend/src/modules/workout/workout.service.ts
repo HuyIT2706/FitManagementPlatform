@@ -350,36 +350,49 @@ export class WorkoutService {
     return detail;
   }
 
-  async getAssignedMealPlan(userId: string): Promise<MealPlanAssigned | null> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        tdee: true,
-        studentProfiles: {
-          take: 1,
-          select: {
-            trainer: {
-              select: {
-                fullName: true,
-                avatarUrl: true,
-              },
+  async getAssignedMealPlan(
+    userId: string,
+    lite = false,
+  ): Promise<MealPlanAssigned | null> {
+    const [user, studentProfiles, nutritionTargets] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          tdee: true,
+        },
+      }),
+      this.prisma.studentProfile.findMany({
+        where: { studentId: userId },
+        orderBy: { assignedAt: 'desc' },
+        take: 5,
+        select: {
+          status: true,
+          trainer: {
+            select: {
+              fullName: true,
+              avatarUrl: !lite,
             },
           },
         },
-        nutritionTargets: {
-          orderBy: { effectiveDate: 'desc' },
-          take: 5,
-          select: {
-            targetCalo: true,
-            prescribedMealPlan: true,
-          },
+      }),
+      this.prisma.nutritionTarget.findMany({
+        where: { studentId: userId },
+        orderBy: { effectiveDate: 'desc' },
+        take: 5,
+        select: {
+          targetCalo: true,
+          prescribedMealPlan: true,
         },
-      },
-    });
+      }),
+    ]);
 
-    const trainer = user?.studentProfiles?.[0]?.trainer;
-    const latestTarget = user?.nutritionTargets?.[0];
-    const targetWithPrescribed = user?.nutritionTargets?.find(
+    const preferredProfile =
+      studentProfiles.find((sp) => sp.status === 'APPROVED') ||
+      studentProfiles.find((sp) => sp.status === 'PENDING') ||
+      studentProfiles[0];
+    const trainer = preferredProfile?.trainer;
+    const latestTarget = nutritionTargets?.[0];
+    const targetWithPrescribed = nutritionTargets?.find(
       (t) => t.prescribedMealPlan && t.prescribedMealPlan.trim() !== '',
     );
 
@@ -418,7 +431,7 @@ export class WorkoutService {
     const coachName = trainer
       ? `Coach ${trainer.fullName}`
       : 'Hệ Thống NutriCore';
-    const coachAvatar = trainer?.avatarUrl || undefined;
+    const coachAvatar = lite ? undefined : trainer?.avatarUrl || undefined;
 
     // Use DB target calories or fallback to user TDEE/default
     const targetKcal = Math.round(
@@ -507,49 +520,70 @@ export class WorkoutService {
     };
   }
 
-  async getAssignedWorkoutPlan(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        studentProfiles: {
-          take: 1,
-          select: {
-            trainer: {
-              select: {
-                fullName: true,
-                avatarUrl: true,
-              },
+  async getAssignedWorkoutPlan(userId: string, lite = false) {
+    const [user, studentProfiles, scheduleCandidates] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+        },
+      }),
+      this.prisma.studentProfile.findMany({
+        where: { studentId: userId },
+        orderBy: { assignedAt: 'desc' },
+        take: 5,
+        select: {
+          status: true,
+          trainer: {
+            select: {
+              fullName: true,
+              avatarUrl: !lite,
             },
           },
         },
-        workoutSchedules: {
-          orderBy: { scheduledDate: 'desc' },
-          take: 5,
-          select: WORKOUT_SCHEDULE_SELECT,
+      }),
+      this.prisma.workoutSchedule.findMany({
+        where: { studentId: userId },
+        orderBy: { scheduledDate: 'desc' },
+        take: 5,
+        select: {
+          id: true,
+          note: true,
+          _count: {
+            select: {
+              exercises: true,
+            },
+          },
         },
-      },
-    });
+      }),
+    ]);
 
-    let trainer: { fullName: string; avatarUrl: string | null } | undefined =
-      user?.studentProfiles?.[0]?.trainer;
-    let targetSchedule:
-      NonNullable<typeof user>['workoutSchedules'][0] | null | undefined =
-      user?.workoutSchedules?.find(
+    const preferredProfile =
+      studentProfiles.find((sp) => sp.status === 'APPROVED') ||
+      studentProfiles.find((sp) => sp.status === 'PENDING') ||
+      studentProfiles[0];
+    let trainer: { fullName: string; avatarUrl?: string | null } | undefined =
+      preferredProfile?.trainer;
+
+    const chosenCandidate =
+      scheduleCandidates.find(
         (s) =>
-          (s.exercises && s.exercises.length > 0) ||
-          (s.note && s.note.startsWith('[')),
-      );
+          (s._count?.exercises ?? 0) > 0 || (s.note && s.note.startsWith('[')),
+      ) ?? scheduleCandidates[0];
 
-    if (
-      !targetSchedule &&
-      user?.workoutSchedules &&
-      user.workoutSchedules.length > 0
-    ) {
-      targetSchedule = user.workoutSchedules[0];
-    }
+    type SelectedWorkoutSchedule = Prisma.WorkoutScheduleGetPayload<{
+      select: typeof WORKOUT_SCHEDULE_SELECT;
+    }>;
+
+    let targetSchedule: SelectedWorkoutSchedule | null | undefined =
+      chosenCandidate
+        ? await this.prisma.workoutSchedule.findUnique({
+            where: { id: chosenCandidate.id },
+            select: WORKOUT_SCHEDULE_SELECT,
+          })
+        : null;
 
     if (!targetSchedule && user) {
       targetSchedule = await this.prisma.workoutSchedule.findFirst({
@@ -579,7 +613,7 @@ export class WorkoutService {
         select: {
           id: true,
           fullName: true,
-          avatarUrl: true,
+          avatarUrl: !lite,
         },
       });
       if (activePt) {
@@ -612,7 +646,7 @@ export class WorkoutService {
     const coachName = trainer
       ? `Coach ${trainer.fullName}`
       : 'Hệ Thống NutriCore';
-    const coachAvatar = trainer?.avatarUrl || undefined;
+    const coachAvatar = lite ? undefined : trainer?.avatarUrl || undefined;
 
     let exercises: Array<{
       id: string;

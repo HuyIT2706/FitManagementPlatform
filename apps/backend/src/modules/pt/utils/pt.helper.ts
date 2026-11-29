@@ -49,7 +49,7 @@ export interface ScheduleWithStudentRow {
   isCompleted: boolean;
   student?: {
     fullName: string | null;
-    avatarUrl: string | null;
+    avatarUrl?: string | null;
     userPackages?: Array<{
       totalSessions: number;
       remainingSessions: number;

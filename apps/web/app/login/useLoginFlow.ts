@@ -21,6 +21,7 @@ import {
   savePendingInvite,
 } from "../../utils/pendingInvite";
 import { compressDataUrlImage } from "../../utils/imageCompression";
+import { writeSwrCache } from "../../utils/swrCache";
 
 export const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
@@ -55,7 +56,8 @@ function persistAuthSession(data: AuthResponsePayload): void {
     localStorage.setItem("refresh_token", data.refresh_token);
   }
   if (data.user) {
-    void globalMutate("/users/me", data.user, true);
+    writeSwrCache("me", data.user);
+    void globalMutate("/users/me", data.user, false);
   }
   autoSyncPushSubscription();
 }

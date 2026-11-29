@@ -47,6 +47,19 @@ export interface MealSummaryEntry {
 @Injectable()
 export class MealLogService {
   private readonly logger = new Logger(MealLogService.name);
+  private static readonly STREAK_CACHE_TTL_MS = 60_000;
+  private static readonly STREAK_CACHE_MAX_SIZE = 500;
+  private readonly streakCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      value: {
+        currentStreak: number;
+        totalLoggedDays: number;
+        loggedDates: string[];
+      };
+    }
+  >();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -217,7 +230,7 @@ export class MealLogService {
       });
     }
 
-    return this.prisma.mealLog.create({
+    const createdMeal = await this.prisma.mealLog.create({
       data: {
         userId,
         mealName: dto.mealName,
@@ -234,6 +247,8 @@ export class MealLogService {
         items: true,
       },
     });
+    this.streakCache.delete(userId);
+    return createdMeal;
   }
 
   async getDailyNutrition(userId: string, date: Date) {
@@ -494,6 +509,19 @@ export class MealLogService {
   }
 
   async getStreakData(userId: string) {
+    const nowMs = Date.now();
+    const cached = this.streakCache.get(userId);
+    if (cached && cached.expiresAt > nowMs) {
+      return {
+        currentStreak: cached.value.currentStreak,
+        totalLoggedDays: cached.value.totalLoggedDays,
+        loggedDates: [...cached.value.loggedDates],
+      };
+    }
+    if (cached) {
+      this.streakCache.delete(userId);
+    }
+
     try {
       // Limit query to 90 days to leverage index @@index([userId, logDate])
       const ninetyDaysAgo = new Date();
@@ -554,10 +582,26 @@ export class MealLogService {
         }
       }
 
-      return {
+      const result = {
         currentStreak,
         totalLoggedDays,
         loggedDates,
+      };
+      if (this.streakCache.size >= MealLogService.STREAK_CACHE_MAX_SIZE) {
+        for (const oldestKey of this.streakCache.keys()) {
+          this.streakCache.delete(oldestKey);
+          break;
+        }
+      }
+      this.streakCache.set(userId, {
+        expiresAt: nowMs + MealLogService.STREAK_CACHE_TTL_MS,
+        value: result,
+      });
+
+      return {
+        currentStreak: result.currentStreak,
+        totalLoggedDays: result.totalLoggedDays,
+        loggedDates: [...result.loggedDates],
       };
     } catch (err) {
       this.logger.error(

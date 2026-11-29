@@ -33,8 +33,12 @@ export class PtController {
   constructor(private readonly ptService: PtService) {}
 
   @Get('dashboard')
-  async getDashboardData(@Request() req: RequestWithUser) {
-    return this.ptService.getDashboardData(req.user.sub);
+  async getDashboardData(
+    @Request() req: RequestWithUser,
+    @Query('lite') lite?: string,
+  ) {
+    const isLite = lite === '1' || lite === 'true';
+    return this.ptService.getDashboardData(req.user.sub, isLite);
   }
 
   @Get('schedule')
@@ -42,8 +46,15 @@ export class PtController {
     @Request() req: RequestWithUser,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
+    @Query('lite') lite?: string,
   ) {
-    return this.ptService.getPtScheduleRange(req.user.sub, startDate, endDate);
+    const isLite = lite === '1' || lite === 'true';
+    return this.ptService.getPtScheduleRange(
+      req.user.sub,
+      startDate,
+      endDate,
+      isLite,
+    );
   }
 
   @Post('schedule')

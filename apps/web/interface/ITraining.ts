@@ -45,11 +45,13 @@ export interface ExerciseLibraryGridProps {
 export interface AssignedMealPlanCardProps {
   assignedMealPlan: MealPlanAssigned | null;
   ptName: string;
+  coachAvatarFallback?: string;
   onOpenAiPlanner?: () => void;
 }
 
 export interface AssignedWorkoutPlanCardProps {
   assignedWorkoutPlan: AssignedWorkoutPlanData | null;
+  coachAvatarFallback?: string;
   checkedExercises?: Record<string, boolean>;
   onToggleExerciseCheck?: (id: string) => void;
   onSelectExercise?: (exercise: ExerciseItem) => void;

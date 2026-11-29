@@ -82,7 +82,15 @@ export class UsersService {
 
   async getMe(userId: string) {
     try {
-      const [user, earliestMetric] = await Promise.all([
+      const [
+        user,
+        nutritionTargets,
+        bodyMetrics,
+        earliestMetric,
+        studentProfiles,
+        memberPackages,
+        ptApplication,
+      ] = await Promise.all([
         this.prisma.user.findUnique({
           where: { id: userId },
           select: {
@@ -100,60 +108,30 @@ export class UsersService {
             targetWeight: true,
             onboardingCompleted: true,
             createdAt: true,
-            nutritionTargets: {
-              orderBy: { effectiveDate: 'desc' },
-              take: 1,
-              select: {
-                id: true,
-                targetCalo: true,
-                targetProtein: true,
-                targetCarbs: true,
-                targetFat: true,
-              },
-            },
-            bodyMetrics: {
-              orderBy: { recordedAt: 'desc' },
-              take: 1,
-              select: {
-                weight: true,
-                height: true,
-                bodyFat: true,
-                muscleMass: true,
-                recordedAt: true,
-              },
-            },
-            studentProfiles: {
-              orderBy: { assignedAt: 'desc' },
-              select: {
-                id: true,
-                status: true,
-                assignedAt: true,
-                trainer: {
-                  select: {
-                    id: true,
-                    fullName: true,
-                    avatarUrl: true,
-                    phone: true,
-                    email: true,
-                  },
-                },
-              },
-            },
-            userPackages: {
-              where: { isActive: true },
-              orderBy: { startDate: 'desc' },
-              take: 1,
-              select: MEMBER_PACKAGE_SELECT,
-            },
-            ptApplication: {
-              select: {
-                status: true,
-                adminNote: true,
-                experienceYears: true,
-                specialties: true,
-                bio: true,
-              },
-            },
+          },
+        }),
+        this.prisma.nutritionTarget.findMany({
+          where: { studentId: userId },
+          orderBy: { effectiveDate: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            targetCalo: true,
+            targetProtein: true,
+            targetCarbs: true,
+            targetFat: true,
+          },
+        }),
+        this.prisma.bodyMetric.findMany({
+          where: { userId },
+          orderBy: { recordedAt: 'desc' },
+          take: 1,
+          select: {
+            weight: true,
+            height: true,
+            bodyFat: true,
+            muscleMass: true,
+            recordedAt: true,
           },
         }),
         this.prisma.bodyMetric.findFirst({
@@ -161,19 +139,57 @@ export class UsersService {
           orderBy: { recordedAt: 'asc' },
           select: { weight: true },
         }),
+        this.prisma.studentProfile.findMany({
+          where: { studentId: userId },
+          orderBy: { assignedAt: 'desc' },
+          take: 5,
+          select: {
+            id: true,
+            status: true,
+            assignedAt: true,
+            trainer: {
+              select: {
+                id: true,
+                fullName: true,
+                avatarUrl: true,
+                phone: true,
+                email: true,
+              },
+            },
+          },
+        }),
+        this.prisma.memberPackage.findMany({
+          where: { userId },
+          orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
+          take: 1,
+          select: {
+            isActive: true,
+            ...MEMBER_PACKAGE_SELECT,
+          },
+        }),
+        this.prisma.ptApplication.findUnique({
+          where: { userId },
+          select: {
+            status: true,
+            adminNote: true,
+            experienceYears: true,
+            specialties: true,
+            bio: true,
+          },
+        }),
       ]);
 
       if (!user) return null;
 
       // Prioritize APPROVED PT profile, then PENDING, then whatever profile is latest
-      const approvedProfile = user.studentProfiles?.find(
+      const approvedProfile = studentProfiles?.find(
         (sp) => sp.status === 'APPROVED',
       );
-      const pendingProfile = user.studentProfiles?.find(
+      const pendingProfile = studentProfiles?.find(
         (sp) => sp.status === 'PENDING',
       );
       const studentProfile =
-        approvedProfile || pendingProfile || user.studentProfiles?.[0] || null;
+        approvedProfile || pendingProfile || studentProfiles?.[0] || null;
 
       const ptBindStatus = studentProfile?.status || null;
       const assignedPt = studentProfile?.trainer
@@ -185,25 +201,19 @@ export class UsersService {
           }
         : null;
 
-      let activePackage = (user.userPackages?.[0] ?? null) as {
-        id: string;
-        totalSessions: number;
-        remainingSessions: number;
-        startDate: Date;
-        endDate: Date;
-        gymPackage: {
-          id: string;
-          title: string;
-          price: number;
-        };
-      } | null;
-      if (!activePackage && assignedPt?.isApproved) {
-        activePackage = await this.prisma.memberPackage.findFirst({
-          where: { userId: user.id },
-          orderBy: { startDate: 'desc' },
-          select: MEMBER_PACKAGE_SELECT,
-        });
-      }
+      const latestMemberPkg = memberPackages?.[0] ?? null;
+      let activePackage =
+        latestMemberPkg &&
+        (latestMemberPkg.isActive !== false || assignedPt?.isApproved)
+          ? {
+              id: latestMemberPkg.id,
+              totalSessions: latestMemberPkg.totalSessions,
+              remainingSessions: latestMemberPkg.remainingSessions,
+              startDate: latestMemberPkg.startDate,
+              endDate: latestMemberPkg.endDate,
+              gymPackage: latestMemberPkg.gymPackage,
+            }
+          : null;
 
       if (!activePackage && assignedPt?.isApproved) {
         let gymPkg = await this.prisma.gymPackage.findFirst({
@@ -235,15 +245,14 @@ export class UsersService {
       }
 
       const isApprovedPt =
-        user.role === 'PT' ? user.ptApplication?.status === 'APPROVED' : true;
+        user.role === 'PT' ? ptApplication?.status === 'APPROVED' : true;
       const ptApplicationStatus =
-        user.ptApplication?.status ||
-        (user.role === 'PT' ? 'PENDING' : 'APPROVED');
+        ptApplication?.status || (user.role === 'PT' ? 'PENDING' : 'APPROVED');
       const isPendingPtApproval =
-        user.role === 'PT' && user.ptApplication?.status === 'PENDING';
+        user.role === 'PT' && ptApplication?.status === 'PENDING';
 
       // Calculate BMR, TDEE, and BMI on Backend
-      const weight = user.bodyMetrics?.[0]?.weight ?? 70;
+      const weight = bodyMetrics?.[0]?.weight ?? 70;
       const height = user.height ?? 170;
       const gender = user.gender || 'MALE';
 
@@ -290,6 +299,9 @@ export class UsersService {
 
       return {
         ...user,
+        nutritionTargets,
+        bodyMetrics,
+        ptApplication,
         targetWeight:
           user.targetWeight && weight > 0
             ? (user.goal === 'GAIN_WEIGHT' ||

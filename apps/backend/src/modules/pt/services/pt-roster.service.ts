@@ -39,7 +39,7 @@ interface DashboardApprovedProfileRow {
       totalSessions: number;
       remainingSessions: number;
     }>;
-    mealLogs: Array<{
+    mealLogs?: Array<{
       id: string;
       mealName: string;
       logDate: Date | string;
@@ -71,131 +71,162 @@ export class PtRosterService {
     return verifyPtOwnsStudent(this.prisma, ptId, studentId);
   }
 
-  async getDashboardData(ptUserId: string): Promise<PTDashboardData> {
+  async getDashboardData(
+    ptUserId: string,
+    lite: boolean = false,
+  ): Promise<PTDashboardData> {
     try {
-      const [ptUser, approvedProfiles, pendingProfiles] = await Promise.all([
-        this.prisma.user.findUnique({
-          where: { id: ptUserId },
-          select: { fullName: true, avatarUrl: true },
-        }),
-        this.prisma.studentProfile.findMany({
-          where: { trainerId: ptUserId, status: 'APPROVED' },
-          select: {
-            id: true,
-            studentId: true,
-            student: {
-              select: {
-                id: true,
-                fullName: true,
-                avatarUrl: true,
-                userPackages: {
-                  where: { isActive: true },
-                  orderBy: { startDate: 'desc' },
-                  take: 1,
-                  select: {
-                    totalSessions: true,
-                    remainingSessions: true,
-                  },
-                },
-                mealLogs: {
-                  take: 5,
-                  orderBy: { logDate: 'desc' },
-                  select: {
-                    id: true,
-                    mealName: true,
-                    logDate: true,
-                    totalCalories: true,
-                    totalProtein: true,
-                    totalCarbs: true,
-                    totalFat: true,
-                    reviews: {
-                      select: { id: true, ptId: true, comment: true },
-                    },
-                    items: {
-                      select: {
-                        id: true,
-                        foodName: true,
-                        weightInGram: true,
-                        calories: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        }),
-        this.prisma.studentProfile.findMany({
-          where: {
-            trainerId: ptUserId,
-            status: 'PENDING',
-          },
-          select: {
-            id: true,
-            studentId: true,
-            assignedAt: true,
-            status: true,
-            student: {
-              select: {
-                fullName: true,
-                email: true,
-                phone: true,
-                avatarUrl: true,
-              },
-            },
-          },
-          orderBy: { assignedAt: 'desc' },
-        }),
-      ]);
-
-      const coachName = ptUser ? `Coach ${ptUser.fullName}` : 'Coach PT';
-      const coachAvatar = ptUser?.avatarUrl || undefined;
-
-      const validApprovedProfiles = (
-        (approvedProfiles || []) as DashboardApprovedProfileRow[]
-      ).filter((sp) => Boolean(sp && sp.student));
-
-      const totalVipStudents = validApprovedProfiles.length;
-      const studentIds = validApprovedProfiles.map((sp) => sp.studentId);
       const { startOfDay: startOfToday, endOfDay: endOfToday } =
         getVietnamDayWindow();
 
-      const todaySchedules: ScheduleWithStudentRow[] =
-        studentIds.length > 0
-          ? await this.prisma.workoutSchedule.findMany({
-              where: {
-                studentId: { in: studentIds },
-                scheduledDate: {
-                  gte: startOfToday,
-                  lte: endOfToday,
-                },
-              },
+      const approvedStudentBaseSelect = {
+        id: true,
+        fullName: true,
+        avatarUrl: true,
+        userPackages: {
+          where: { isActive: true },
+          orderBy: { startDate: 'desc' as const },
+          take: 1,
+          select: {
+            totalSessions: true,
+            remainingSessions: true,
+          },
+        },
+      };
+
+      const approvedProfilesPromise: Promise<DashboardApprovedProfileRow[]> =
+        lite
+          ? this.prisma.studentProfile.findMany({
+              where: { trainerId: ptUserId, status: 'APPROVED' },
               select: {
                 id: true,
-                title: true,
-                note: true,
-                scheduledDate: true,
                 studentId: true,
-                isCompleted: true,
+                student: { select: approvedStudentBaseSelect },
+              },
+            })
+          : this.prisma.studentProfile.findMany({
+              where: { trainerId: ptUserId, status: 'APPROVED' },
+              select: {
+                id: true,
+                studentId: true,
                 student: {
                   select: {
-                    fullName: true,
-                    avatarUrl: true,
-                    userPackages: {
-                      where: { isActive: true },
-                      orderBy: { startDate: 'desc' },
-                      take: 1,
+                    ...approvedStudentBaseSelect,
+                    mealLogs: {
+                      take: 5,
+                      orderBy: { logDate: 'desc' },
                       select: {
-                        totalSessions: true,
-                        remainingSessions: true,
+                        id: true,
+                        mealName: true,
+                        logDate: true,
+                        totalCalories: true,
+                        totalProtein: true,
+                        totalCarbs: true,
+                        totalFat: true,
+                        reviews: {
+                          select: { id: true, ptId: true, comment: true },
+                        },
+                        items: {
+                          select: {
+                            id: true,
+                            foodName: true,
+                            weightInGram: true,
+                            calories: true,
+                          },
+                        },
                       },
                     },
                   },
                 },
               },
-              orderBy: { scheduledDate: 'asc' },
-            })
-          : [];
+            });
+
+      const [ptUser, approvedProfiles, pendingProfiles, rawTodaySchedules] =
+        await Promise.all([
+          this.prisma.user.findUnique({
+            where: { id: ptUserId },
+            select: { fullName: true, avatarUrl: !lite },
+          }),
+          approvedProfilesPromise,
+          this.prisma.studentProfile.findMany({
+            where: {
+              trainerId: ptUserId,
+              status: 'PENDING',
+            },
+            select: {
+              id: true,
+              studentId: true,
+              assignedAt: true,
+              status: true,
+              student: {
+                select: {
+                  fullName: true,
+                  email: true,
+                  phone: true,
+                  avatarUrl: true,
+                },
+              },
+            },
+            orderBy: { assignedAt: 'desc' },
+          }),
+          this.prisma.workoutSchedule.findMany({
+            where: {
+              scheduledDate: {
+                gte: startOfToday,
+                lte: endOfToday,
+              },
+              student: {
+                studentProfiles: {
+                  some: {
+                    trainerId: ptUserId,
+                    status: 'APPROVED',
+                  },
+                },
+              },
+            },
+            select: {
+              id: true,
+              title: true,
+              note: true,
+              scheduledDate: true,
+              studentId: true,
+              isCompleted: true,
+            },
+            orderBy: { scheduledDate: 'asc' },
+          }),
+        ]);
+
+      const coachName = ptUser ? `Coach ${ptUser.fullName}` : 'Coach PT';
+      const coachAvatar = lite
+        ? undefined
+        : (ptUser as { avatarUrl?: string | null } | null)?.avatarUrl ||
+          undefined;
+
+      const validApprovedProfiles = (approvedProfiles || []).filter((sp) =>
+        Boolean(sp && sp.student),
+      );
+
+      const studentLookup = new Map(
+        validApprovedProfiles.map((sp) => [sp.studentId, sp.student]),
+      );
+
+      const todaySchedules: ScheduleWithStudentRow[] = rawTodaySchedules.map(
+        (ws) => {
+          const student = studentLookup.get(ws.studentId);
+          return {
+            ...ws,
+            student: student
+              ? {
+                  fullName: student.fullName,
+                  avatarUrl: student.avatarUrl,
+                  userPackages: student.userPackages,
+                }
+              : null,
+          };
+        },
+      );
+
+      const totalVipStudents = validApprovedProfiles.length;
 
       const reconciledRemaining = await this.reconcileCompletedSchedulesToday(
         todaySchedules,
@@ -237,7 +268,9 @@ export class PtRosterService {
         todaySchedules,
         reconciledRemaining,
       );
-      const pendingMeals = this.extractPendingMeals(validApprovedProfiles);
+      const pendingMeals = lite
+        ? []
+        : this.extractPendingMeals(validApprovedProfiles);
       const pendingStudentRequests = (pendingProfiles || []).map((sp) =>
         mapPendingStudentRequest(sp),
       );

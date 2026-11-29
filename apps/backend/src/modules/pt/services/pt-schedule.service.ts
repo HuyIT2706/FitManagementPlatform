@@ -30,15 +30,8 @@ export class PtScheduleService {
     ptUserId: string,
     startDateStr?: string,
     endDateStr?: string,
+    lite: boolean = false,
   ): Promise<PTSessionItem[]> {
-    const approvedProfiles = await this.prisma.studentProfile.findMany({
-      where: { trainerId: ptUserId, status: 'APPROVED' },
-      select: { studentId: true },
-    });
-
-    const studentIds = approvedProfiles.map((sp) => sp.studentId);
-    if (studentIds.length === 0) return [];
-
     let startDate: Date;
     let endDate: Date;
 
@@ -62,10 +55,17 @@ export class PtScheduleService {
 
     const schedules = await this.prisma.workoutSchedule.findMany({
       where: {
-        studentId: { in: studentIds },
         scheduledDate: {
           gte: startDate,
           lte: endDate,
+        },
+        student: {
+          studentProfiles: {
+            some: {
+              trainerId: ptUserId,
+              status: 'APPROVED',
+            },
+          },
         },
       },
       select: {
@@ -78,7 +78,7 @@ export class PtScheduleService {
         student: {
           select: {
             fullName: true,
-            avatarUrl: true,
+            avatarUrl: !lite,
             userPackages: {
               where: { isActive: true },
               orderBy: { startDate: 'desc' },

@@ -6,6 +6,7 @@ import type { AssignedMealPlanCardProps } from '../../../interface';
 const AssignedMealPlanCard = ({
   assignedMealPlan,
   ptName,
+  coachAvatarFallback,
   onOpenAiPlanner,
 }: AssignedMealPlanCardProps) => {
   if (!assignedMealPlan || !assignedMealPlan.meals || assignedMealPlan.meals.length === 0) {
@@ -102,9 +103,9 @@ const AssignedMealPlanCard = ({
         {/* Coach Speech Bubble */}
         <div className="bg-primary/10 border border-primary/30 p-3 sm:p-4 rounded-xl sm:rounded-2xl flex gap-3 items-start">
           <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-primary/20 flex items-center justify-center text-primary font-bold overflow-hidden border border-primary/40 shrink-0">
-            {assignedMealPlan?.coachAvatar ? (
+            {assignedMealPlan?.coachAvatar || coachAvatarFallback ? (
               <img
-                src={assignedMealPlan.coachAvatar}
+                src={assignedMealPlan?.coachAvatar || coachAvatarFallback}
                 alt="Coach Avatar"
                 className="w-full h-full object-cover"
               />

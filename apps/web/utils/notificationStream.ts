@@ -9,6 +9,9 @@ import type {
 import { toast } from './toast';
 import {
   broadcastSync,
+  isAssignedMealPlanKey,
+  isAssignedWorkoutPlanKey,
+  isPtDashboardKey,
   mapNotificationTypeToSyncEvent,
   markNotificationToasted,
   type SyncEventType,
@@ -72,6 +75,8 @@ export function startNotificationStream(): () => void {
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelayMs = 1500;
   let hasConnectedOnce = false;
+  let lastReconnectSyncAt = 0;
+  const RECONNECT_SYNC_COOLDOWN_MS = 30_000;
 
   const scheduleReconnect = (delayMs?: number) => {
     if (disposed || reconnectTimer) return;
@@ -115,12 +120,25 @@ export function startNotificationStream(): () => void {
         return;
       }
 
-      if (hasConnectedOnce) {
+      const now = Date.now();
+      if (
+        hasConnectedOnce &&
+        now - lastReconnectSyncAt >= RECONNECT_SYNC_COOLDOWN_MS
+      ) {
+        lastReconnectSyncAt = now;
+        const currentPath = window.location.pathname;
         void mutate('/notifications');
         void mutate('/users/me');
-        void mutate('/pt/dashboard');
-        void mutate('/workout/assigned-meal-plan');
-        void mutate('/workout/assigned-workout-plan');
+        if (currentPath.startsWith('/pt')) {
+          void mutate(isPtDashboardKey);
+        }
+        if (
+          currentPath.startsWith('/training') ||
+          currentPath.startsWith('/profile')
+        ) {
+          void mutate(isAssignedMealPlanKey);
+          void mutate(isAssignedWorkoutPlanKey);
+        }
       }
       hasConnectedOnce = true;
       retryDelayMs = 1500;

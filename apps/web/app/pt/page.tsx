@@ -90,15 +90,11 @@ const PTPage = () => {
   };
 
   const handleApproveStudentRequest = (requestId: string) => {
-    void approvePtStudentRequest(requestId, () => {
-      void mutatePt();
-    });
+    void approvePtStudentRequest(requestId);
   };
 
   const handleRejectStudentRequest = (requestId: string) => {
-    void rejectPtStudentRequest(requestId, () => {
-      void mutatePt();
-    });
+    void rejectPtStudentRequest(requestId);
   };
 
   const loading =

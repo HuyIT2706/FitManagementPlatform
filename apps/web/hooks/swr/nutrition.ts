@@ -29,14 +29,15 @@ export const useDailyNutrition = (dateStr?: string, options?: SWRConfiguration) 
 export const useAssignedMealPlan = (options?: SWRConfiguration) => {
   const hasToken = useHasToken();
   return useSWR<MealPlanAssigned | null>(
-    hasToken ? '/workout/assigned-meal-plan' : null,
+    hasToken ? '/workout/assigned-meal-plan?lite=1' : null,
     swrFetcher,
     {
       ...DEFAULT_SWR_OPTIONS,
-      revalidateIfStale: true,
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-      dedupingInterval: 10000,
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      keepPreviousData: true,
+      dedupingInterval: 60000,
       ...options,
     }
   );

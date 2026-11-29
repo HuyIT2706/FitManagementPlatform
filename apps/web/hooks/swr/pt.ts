@@ -7,13 +7,14 @@ import { DEFAULT_SWR_OPTIONS, swrFetcher, useHasToken } from './common';
 export const usePtDashboard = (options?: SWRConfiguration) => {
   const hasToken = useHasToken();
   return useSWR<PTDashboardData>(
-    hasToken ? '/pt/dashboard' : null,
+    hasToken ? '/pt/dashboard?lite=1' : null,
     swrFetcher,
     {
       ...DEFAULT_SWR_OPTIONS,
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-      dedupingInterval: 5000,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      keepPreviousData: true,
+      dedupingInterval: 15000,
       ...options,
     }
   );
@@ -43,18 +44,21 @@ export const usePtSchedule = (
   options?: SWRConfiguration
 ) => {
   const hasToken = useHasToken();
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ lite: '1' });
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  const query = params.toString() ? `?${params.toString()}` : '';
+  const query = `?${params.toString()}`;
 
   return useSWR<PTSessionItem[]>(
     hasToken ? `/pt/schedule${query}` : null,
     swrFetcher,
     {
       ...DEFAULT_SWR_OPTIONS,
-      revalidateIfStale: true,
-      dedupingInterval: 5000,
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      keepPreviousData: true,
+      dedupingInterval: 60000,
       ...options,
     }
   );
@@ -89,9 +93,9 @@ export const usePtStudentDetail = (
   return useSWR<PTStudentDetail>(key, swrFetcher, {
     ...DEFAULT_SWR_OPTIONS,
     revalidateOnFocus: false,
-    revalidateIfStale: true,
+    revalidateIfStale: false,
     keepPreviousData: true,
-    dedupingInterval: 15000,
+    dedupingInterval: 60000,
     ...options,
   });
 };

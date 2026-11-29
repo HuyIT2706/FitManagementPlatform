@@ -42,8 +42,11 @@ export class PtService {
     return this.rosterService.verifyPtOwnsStudent(ptId, studentId);
   }
 
-  async getDashboardData(ptUserId: string): Promise<PTDashboardData> {
-    return this.rosterService.getDashboardData(ptUserId);
+  async getDashboardData(
+    ptUserId: string,
+    lite: boolean = false,
+  ): Promise<PTDashboardData> {
+    return this.rosterService.getDashboardData(ptUserId, lite);
   }
 
   async getPendingStudentRequests(
@@ -151,11 +154,13 @@ export class PtService {
     ptUserId: string,
     startDateStr?: string,
     endDateStr?: string,
+    lite: boolean = false,
   ): Promise<PTSessionItem[]> {
     return this.scheduleService.getPtScheduleRange(
       ptUserId,
       startDateStr,
       endDateStr,
+      lite,
     );
   }
 

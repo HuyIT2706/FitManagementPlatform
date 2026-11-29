@@ -9,6 +9,7 @@ const DEFAULT_EXERCISE_IMG =
 
 const AssignedWorkoutPlanCard = ({
   assignedWorkoutPlan,
+  coachAvatarFallback,
   onSelectExercise,
 }: AssignedWorkoutPlanCardProps) => {
   if (!assignedWorkoutPlan || assignedWorkoutPlan.exercises.length === 0) {
@@ -16,6 +17,7 @@ const AssignedWorkoutPlanCard = ({
   }
 
   const { coachName, coachAvatar, scheduleTitle, note, exercises } = assignedWorkoutPlan;
+  const resolvedCoachAvatar = coachAvatar || coachAvatarFallback;
 
   return (
     <div className="space-y-3 sm:space-y-4">
@@ -34,9 +36,9 @@ const AssignedWorkoutPlanCard = ({
         <div className="flex items-center justify-between gap-3 pb-3 sm:pb-4 border-b border-white/10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden border border-primary/40 shrink-0 bg-primary/20 flex items-center justify-center text-primary font-extrabold relative">
-              {coachAvatar ? (
+              {resolvedCoachAvatar ? (
                 <img
-                  src={coachAvatar}
+                  src={resolvedCoachAvatar}
                   alt={coachName}
                   className="w-full h-full object-cover"
                   onError={(e) => {
@@ -46,7 +48,7 @@ const AssignedWorkoutPlanCard = ({
                   }}
                 />
               ) : null}
-              <div className={`coach-fallback w-full h-full items-center justify-center ${coachAvatar ? 'hidden' : 'flex'}`}>
+              <div className={`coach-fallback w-full h-full items-center justify-center ${resolvedCoachAvatar ? 'hidden' : 'flex'}`}>
                 <UserCheck size={18} className="sm:w-5 sm:h-5" />
               </div>
             </div>

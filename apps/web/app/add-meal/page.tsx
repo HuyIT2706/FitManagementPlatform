@@ -7,7 +7,6 @@ import apiClient from '../../api/axios';
 import toast from '../../utils/toast';
 import { useMealBuilderStore } from '../../services/useMealBuilderStore';
 import FoodSelector from '../../components/nutrition/FoodSelector';
-import { mutate } from 'swr';
 import { useCurrentUser, useDailyNutrition } from '../../hooks/swr';
 import { broadcastSync } from '../../utils/realtimeSync';
 
@@ -213,12 +212,7 @@ const AddMealContent = () => {
 
       toast.success(`Đã ghi nhận ${mealTitle}!`);
 
-      // Trigger realtime SWR cache invalidation
-      await Promise.all([
-        mutate(`/nutrition/daily?date=${dateToSave}`),
-        mutate((key) => typeof key === 'string' && key.startsWith('/nutrition/daily')),
-        mutate('/users/me'),
-      ]);
+      // Trigger deduplicated realtime SWR cache invalidation across views/tabs
       broadcastSync('MEAL_PLAN_UPDATED');
     } catch (error) {
       console.error('Failed to save meal:', error);

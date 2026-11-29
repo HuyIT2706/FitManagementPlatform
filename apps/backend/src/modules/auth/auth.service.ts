@@ -88,10 +88,27 @@ export class AuthService {
       return { assignedPt: null, activePackage: null };
     }
 
-    // Parallelize studentProfile fetch and active memberPackage fetch
-    const [studentProfiles, activePackageResult] = await Promise.all([
+    const memberPackageSelect = {
+      id: true,
+      totalSessions: true,
+      remainingSessions: true,
+      startDate: true,
+      endDate: true,
+      isActive: true,
+      gymPackage: {
+        select: {
+          id: true,
+          title: true,
+          price: true,
+        },
+      },
+    } as const;
+
+    // Parallelize bounded studentProfile lookup and prioritized memberPackage lookup in 1 RTT
+    const [studentProfiles, memberPackages] = await Promise.all([
       this.prisma.studentProfile.findMany({
         where: { studentId: userId },
+        take: 5,
         select: {
           status: true,
           assignedAt: true,
@@ -107,19 +124,14 @@ export class AuthService {
         },
         orderBy: { assignedAt: 'desc' },
       }),
-      this.prisma.memberPackage.findFirst({
-        where: { userId, isActive: true },
-        orderBy: { startDate: 'desc' },
-        include: {
-          gymPackage: {
-            select: {
-              id: true,
-              title: true,
-              price: true,
-            },
-          },
-        },
-      }),
+      this.prisma.memberPackage.findMany
+        ? this.prisma.memberPackage.findMany({
+            where: { userId },
+            orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
+            take: 1,
+            select: memberPackageSelect,
+          })
+        : Promise.resolve([]),
     ]);
 
     const approvedProfile = studentProfiles.find(
@@ -141,22 +153,7 @@ export class AuthService {
         }
       : null;
 
-    // Fallback to any package if no active one found
-    const activePackage =
-      activePackageResult ??
-      (await this.prisma.memberPackage.findFirst({
-        where: { userId },
-        orderBy: { startDate: 'desc' },
-        include: {
-          gymPackage: {
-            select: {
-              id: true,
-              title: true,
-              price: true,
-            },
-          },
-        },
-      }));
+    const activePackage = memberPackages[0] ?? null;
 
     return { assignedPt, activePackage };
   }

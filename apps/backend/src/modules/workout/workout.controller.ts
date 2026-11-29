@@ -48,12 +48,20 @@ export class WorkoutController {
   }
 
   @Get('assigned-meal-plan')
-  async getAssignedMealPlan(@Request() req: RequestWithUser) {
-    return this.workoutService.getAssignedMealPlan(req.user.sub);
+  async getAssignedMealPlan(
+    @Request() req: RequestWithUser,
+    @Query('lite') lite?: string,
+  ) {
+    const isLite = lite === '1' || lite === 'true';
+    return this.workoutService.getAssignedMealPlan(req.user.sub, isLite);
   }
 
   @Get('assigned-workout-plan')
-  async getAssignedWorkoutPlan(@Request() req: RequestWithUser) {
-    return this.workoutService.getAssignedWorkoutPlan(req.user.sub);
+  async getAssignedWorkoutPlan(
+    @Request() req: RequestWithUser,
+    @Query('lite') lite?: string,
+  ) {
+    const isLite = lite === '1' || lite === 'true';
+    return this.workoutService.getAssignedWorkoutPlan(req.user.sub, isLite);
   }
 }

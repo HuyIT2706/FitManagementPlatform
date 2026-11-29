@@ -32,9 +32,9 @@ export const useCurrentUser = (options?: SWRConfiguration) => {
       ...DEFAULT_SWR_OPTIONS,
       revalidateIfStale: true,
       revalidateOnFocus: false,
-      revalidateOnReconnect: true,
+      revalidateOnReconnect: false,
       keepPreviousData: true,
-      dedupingInterval: 30000,
+      dedupingInterval: 60000,
       onSuccess: (data) => {
         writeSwrCache('me', data);
       },
@@ -63,14 +63,15 @@ export const useBodyMetrics = (options?: SWRConfiguration) => {
 export const useAssignedWorkoutPlan = (options?: SWRConfiguration) => {
   const hasToken = useHasToken();
   return useSWR<AssignedWorkoutPlanData | null>(
-    hasToken ? '/workout/assigned-workout-plan' : null,
+    hasToken ? '/workout/assigned-workout-plan?lite=1' : null,
     swrFetcher,
     {
       ...DEFAULT_SWR_OPTIONS,
-      revalidateIfStale: true,
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-      dedupingInterval: 10000,
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      keepPreviousData: true,
+      dedupingInterval: 60000,
       ...options,
     }
   );
@@ -159,9 +160,9 @@ export const useNotifications = (options?: SWRConfiguration) => {
       ...DEFAULT_SWR_OPTIONS,
       refreshInterval: getNotificationRefreshInterval,
       shouldRetryOnError: false,
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-      dedupingInterval: 5000,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      dedupingInterval: 15000,
       ...options,
     }
   );
@@ -178,7 +179,7 @@ export const syncUserSession = async (): Promise<UserDataHome | null> => {
     }>('/auth/sync-session');
     if (res.data?.access_token) {
       localStorage.setItem('jwt_token', res.data.access_token);
-      await globalMutate('/users/me', res.data.user, true);
+      await globalMutate('/users/me', res.data.user, false);
       return res.data.user;
     }
     return null;

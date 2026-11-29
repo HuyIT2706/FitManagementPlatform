@@ -13,11 +13,22 @@ export type SyncEventType =
   | 'NOTIFICATION_RECEIVED';
 
 const CHANNEL_NAME = 'nutricore_realtime_sync';
+const SYNC_DEDUPE_WINDOW_MS = 1000;
+
+export const isAssignedMealPlanKey = (key: unknown): boolean =>
+  typeof key === 'string' && key.startsWith('/workout/assigned-meal-plan');
+
+export const isAssignedWorkoutPlanKey = (key: unknown): boolean =>
+  typeof key === 'string' && key.startsWith('/workout/assigned-workout-plan');
+
+export const isPtDashboardKey = (key: unknown): boolean =>
+  typeof key === 'string' && key.startsWith('/pt/dashboard');
 
 // Global BroadcastChannel instance
 let broadcastChannel: BroadcastChannel | null = null;
 const syncListeners = new Set<(type: SyncEventType) => void>();
 const toastedNotificationIds = new Set<string>();
+const lastSyncByType = new Map<SyncEventType, number>();
 
 const NOTIFICATION_SYNC_MAP: Record<string, SyncEventType> = {
   STUDENT_REQUEST: 'PT_REQUEST_UPDATED',
@@ -69,6 +80,13 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
 }
 
 export const executeSync = (type: SyncEventType): void => {
+  const now = Date.now();
+  const prev = lastSyncByType.get(type);
+  if (prev !== undefined && now - prev < SYNC_DEDUPE_WINDOW_MS) {
+    return;
+  }
+  lastSyncByType.set(type, now);
+
   // Notify custom subscribers
   syncListeners.forEach((fn) => {
     try {
@@ -81,16 +99,16 @@ export const executeSync = (type: SyncEventType): void => {
     case 'PT_BIND_UPDATED':
     case 'PT_REQUEST_UPDATED':
       mutate('/users/me');
-      mutate('/pt/dashboard');
+      mutate(isPtDashboardKey);
       mutate((key) => typeof key === 'string' && key.startsWith('/pt/schedule'));
       mutate('/pt/students/requests');
       mutate('/notifications');
-      mutate('/workout/assigned-meal-plan');
-      mutate('/workout/assigned-workout-plan');
+      mutate(isAssignedMealPlanKey);
+      mutate(isAssignedWorkoutPlanKey);
       mutate((key) => typeof key === 'string' && key.startsWith('/nutrition/daily'));
       break;
     case 'SCHEDULE_UPDATED':
-      mutate('/pt/dashboard');
+      mutate(isPtDashboardKey);
       mutate((key) => typeof key === 'string' && key.startsWith('/pt/schedule'));
       mutate('/notifications');
       break;
@@ -107,15 +125,15 @@ export const executeSync = (type: SyncEventType): void => {
       mutate((key) => typeof key === 'string' && key.startsWith('/nutrition/daily'));
       break;
     case 'MEAL_PLAN_UPDATED':
-      mutate('/workout/assigned-meal-plan');
-      mutate('/pt/dashboard');
+      mutate(isAssignedMealPlanKey);
+      mutate(isPtDashboardKey);
       mutate('/notifications');
       mutate('/users/me');
       mutate((key) => typeof key === 'string' && key.startsWith('/nutrition/daily'));
       break;
     case 'WORKOUT_UPDATED':
-      mutate('/workout/assigned-workout-plan');
-      mutate('/pt/dashboard');
+      mutate(isAssignedWorkoutPlanKey);
+      mutate(isPtDashboardKey);
       mutate('/notifications');
       mutate((key) => typeof key === 'string' && key.startsWith('/nutrition/daily'));
       break;
@@ -153,7 +171,8 @@ export const broadcastSync = (type: SyncEventType): void => {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === 'nutricore_sync_ping' && e.newValue) {
-      const type = e.newValue.split('_')[0] as SyncEventType;
+      const sepIndex = e.newValue.lastIndexOf('_');
+      const type = (sepIndex > 0 ? e.newValue.slice(0, sepIndex) : e.newValue) as SyncEventType;
       if (type) {
         executeSync(type);
       }

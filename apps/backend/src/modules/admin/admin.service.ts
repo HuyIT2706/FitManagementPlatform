@@ -9,6 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { Role, type Prisma } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WorkoutService } from '../workout/workout.service';
+import { invalidateRoleCache } from '../auth/roles.guard';
 import type { AdminStats } from '@repo/types';
 
 @Injectable()
@@ -114,6 +115,7 @@ export class AdminService {
         },
       }),
     ]);
+    invalidateRoleCache(app.userId);
 
     try {
       await this.notificationsService.sendNotification({
@@ -363,6 +365,7 @@ export class AdminService {
         role: true,
       },
     });
+    invalidateRoleCache(id);
 
     return {
       success: true,

@@ -82,8 +82,7 @@ export default function TrainingPage() {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const { data: userData, isLoading: userLoading } = useCurrentUser();
-  const { data: assignedMealPlan, mutate: mutateAssignedMealPlan } =
-    useAssignedMealPlan();
+  const { data: assignedMealPlan } = useAssignedMealPlan();
   const { data: assignedWorkoutPlan } = useAssignedWorkoutPlan();
   const todayStr = useMemo(() => formatYYYYMMDD(new Date()), []);
   const { data: dailyNutrition, mutate: mutateDailyNutrition } =
@@ -625,6 +624,7 @@ export default function TrainingPage() {
         {/* Assigned 1:1 Workout Plan Section from Backend */}
         <AssignedWorkoutPlanCard
           assignedWorkoutPlan={assignedWorkoutPlan || null}
+          coachAvatarFallback={userData?.assignedPt?.avatarUrl || undefined}
           checkedExercises={checkedExercises}
           onToggleExerciseCheck={handleToggleExerciseCheck}
           onSelectExercise={handleOpenExerciseDetail}
@@ -634,6 +634,7 @@ export default function TrainingPage() {
         <AssignedMealPlanCard
           assignedMealPlan={assignedMealPlan || null}
           ptName={userData?.assignedPt?.fullName || ''}
+          coachAvatarFallback={userData?.assignedPt?.avatarUrl || undefined}
           onOpenAiPlanner={() => setIsAiMealModalOpen(true)}
         />
 
@@ -642,7 +643,6 @@ export default function TrainingPage() {
           <SmartMealPlannerModal
             isOpen={isAiMealModalOpen}
             onClose={() => setIsAiMealModalOpen(false)}
-            onApplied={() => mutateAssignedMealPlan()}
           />
         )}
 
