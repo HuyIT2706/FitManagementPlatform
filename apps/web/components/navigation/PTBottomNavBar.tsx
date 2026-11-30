@@ -4,6 +4,7 @@ import Link from "next/link";
 import React from "react";
 import { Home, Calendar, Users, User, Plus } from "lucide-react";
 import type { PTBottomNavBarProps } from "../../interface";
+import { prefetchRouteData } from "../../utils/routePrefetch";
 
 const PT_NAV_ITEMS: Array<{
   key: PTBottomNavBarProps["activeTab"];
@@ -30,6 +31,8 @@ const PTBottomNavBar = ({ activeTab }: PTBottomNavBarProps) => {
                 key={item.key}
                 href={item.href}
                 prefetch={true}
+                onMouseEnter={() => prefetchRouteData(item.href)}
+                onTouchStart={() => prefetchRouteData(item.href)}
                 aria-label={item.label}
                 className={`flex items-center justify-center gap-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 ${
                   isActive

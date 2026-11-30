@@ -51,7 +51,10 @@ const CoachReviewCard = ({
             width={64}
             height={64}
             className="w-full h-full object-cover"
-            unoptimized={getAvatarUrl(avatarUrl).startsWith('data:')}
+            unoptimized={
+              getAvatarUrl(avatarUrl).startsWith('data:') ||
+              getAvatarUrl(avatarUrl).includes('/users/')
+            }
           />
         </div>
 

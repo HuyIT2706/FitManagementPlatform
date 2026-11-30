@@ -5,6 +5,7 @@ import { useState } from "react";
 import { X, Check, Upload, User, Loader2 } from "lucide-react";
 import type { EditPtProfileModalProps } from "../../../../interface";
 import { toast } from "../../../../utils/toast";
+import { getAvatarUrl } from "../../../../utils/avatar";
 
 const EditPtProfileModal = ({
   isOpen,
@@ -168,7 +169,7 @@ const EditPtProfileModal = ({
                     <Loader2 size={16} className="text-primary animate-spin" />
                   ) : avatarUrl ? (
                     <img
-                      src={avatarUrl}
+                      src={getAvatarUrl(avatarUrl)}
                       alt="Avatar"
                       className="w-full h-full object-cover"
                     />

@@ -7,6 +7,10 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  sqlCacheableAvatarUrl,
+  toCacheableAvatarUrl,
+} from '../../common/utils/media-url.util';
+import {
   Prisma,
   Role,
   type ExerciseLibrary,
@@ -289,7 +293,7 @@ export class AdminService {
             u."fullName" AS "userFullName",
             u.email AS "userEmail",
             u.phone AS "userPhone",
-            ${lite ? Prisma.sql`NULL::text` : Prisma.sql`u."avatarUrl"`} AS "userAvatarUrl"
+            ${lite ? Prisma.sql`NULL::text` : sqlCacheableAvatarUrl('u.id', 'u."avatarUrl"')} AS "userAvatarUrl"
           FROM pt_applications pa
           LEFT JOIN users u ON u.id = pa."userId"
           ${whereSql}
@@ -369,7 +373,8 @@ export class AdminService {
           fullName: userObj?.fullName || 'Huấn luyện viên',
           email: userObj?.email || 'N/A',
           phone: userObj?.phone || undefined,
-          avatarUrl: userObj?.avatarUrl || undefined,
+          avatarUrl:
+            toCacheableAvatarUrl(app.userId, userObj?.avatarUrl) || undefined,
           experienceYears: app.experienceYears,
           specialties: app.specialties,
           certificateUrl: app.certificateUrl || undefined,
@@ -656,7 +661,7 @@ export class AdminService {
               u."fullName",
               u.email,
               u.phone,
-              u."avatarUrl",
+              ${sqlCacheableAvatarUrl('u.id', 'u."avatarUrl"')} AS "avatarUrl",
               u.role::text AS role,
               u.goal,
               u.gender::text AS gender,
@@ -830,7 +835,7 @@ export class AdminService {
           fullName: u.fullName || 'Người dùng',
           email: u.email || 'N/A',
           phone: u.phone || undefined,
-          avatarUrl: u.avatarUrl || undefined,
+          avatarUrl: toCacheableAvatarUrl(u.id, u.avatarUrl) || undefined,
           role: this.toAdminUserRole(u.role),
           goal: u.goal || undefined,
           gender: u.gender || undefined,
@@ -1176,9 +1181,7 @@ export class AdminService {
         }
         if (search) {
           const likePattern = `%${search.replace(/[!%_]/g, '!$&')}%`;
-          conditions.push(
-            Prisma.sql`fl.name ILIKE ${likePattern} ESCAPE '!'`,
-          );
+          conditions.push(Prisma.sql`fl.name ILIKE ${likePattern} ESCAPE '!'`);
         }
 
         const whereSql =
@@ -1453,7 +1456,7 @@ export class AdminService {
               "fullName",
               email,
               role::text AS role,
-              "avatarUrl",
+              ${sqlCacheableAvatarUrl('users.id', 'users."avatarUrl"')} AS "avatarUrl",
               "createdAt"
             FROM users
             ORDER BY "createdAt" DESC, id ASC
@@ -1476,7 +1479,7 @@ export class AdminService {
               u.id AS "ptId",
               u."fullName",
               u.email,
-              u."avatarUrl",
+              ${sqlCacheableAvatarUrl('u.id', 'u."avatarUrl"')} AS "avatarUrl",
               COUNT(sp."studentId")::int AS "activeStudentsCount",
               COALESCE(SUM(ws_cnt.cnt), 0)::int AS "workoutCount"
             FROM users u
@@ -1565,7 +1568,9 @@ export class AdminService {
             fullName: u.fullName || 'Người dùng',
             email: u.email || 'N/A',
             role: String(u.role || 'USER'),
-            avatarUrl: u.avatarUrl || undefined,
+            avatarUrl:
+              toCacheableAvatarUrl(String(u.id ?? ''), u.avatarUrl) ||
+              undefined,
             createdAt: this.normalizeTimestampToDate(u.createdAt).toISOString(),
           }),
         );
@@ -1769,7 +1774,7 @@ export class AdminService {
           ptId: pt.id,
           fullName: pt.fullName || 'Huấn luyện viên',
           email: pt.email,
-          avatarUrl: pt.avatarUrl || undefined,
+          avatarUrl: toCacheableAvatarUrl(pt.id, pt.avatarUrl) || undefined,
           activeStudentsCount: profiles.length,
           workoutCount,
         };
@@ -1777,7 +1782,7 @@ export class AdminService {
 
       const safeRecentUsers = recentUsers.map((u) => ({
         ...u,
-        avatarUrl: u.avatarUrl || undefined,
+        avatarUrl: toCacheableAvatarUrl(u.id, u.avatarUrl) || undefined,
         createdAt: u.createdAt
           ? new Date(u.createdAt).toISOString()
           : new Date().toISOString(),

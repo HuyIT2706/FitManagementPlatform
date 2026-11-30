@@ -393,7 +393,7 @@ const PtPendingApproval = ({
                       <Loader2 size={16} className="text-primary animate-spin" />
                     ) : avatarUrl ? (
                       <img
-                        src={avatarUrl}
+                        src={getAvatarUrl(avatarUrl)}
                         alt="Avatar preview"
                         className="w-full h-full object-cover"
                       />

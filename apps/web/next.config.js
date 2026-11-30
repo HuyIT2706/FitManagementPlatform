@@ -1,4 +1,18 @@
 /* global process */
+const apiRemotePatterns = [];
+if (process.env.NEXT_PUBLIC_API_URL) {
+  try {
+    const parsedApiUrl = new URL(process.env.NEXT_PUBLIC_API_URL);
+    apiRemotePatterns.push({
+      protocol: parsedApiUrl.protocol.replace(':', ''),
+      hostname: parsedApiUrl.hostname,
+      ...(parsedApiUrl.port ? { port: parsedApiUrl.port } : {}),
+    });
+  } catch {
+    // Ignore malformed NEXT_PUBLIC_API_URL during static config evaluation
+  }
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true, // Re-enabled: helps detect side-effect bugs and deprecated APIs
@@ -17,6 +31,7 @@ const nextConfig = {
       { protocol: 'https', hostname: '**.supabase.co' },
       { protocol: 'https', hostname: 'agmcxtvnvkahjtbkpqco.supabase.co' },
       { protocol: 'https', hostname: 'api.qrserver.com' },
+      ...apiRemotePatterns,
       ...(process.env.NODE_ENV !== 'production'
         ? [
             { protocol: 'http', hostname: 'localhost' },

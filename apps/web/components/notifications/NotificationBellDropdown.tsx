@@ -16,8 +16,9 @@ import {
   X,
 } from 'lucide-react';
 import apiClient from '../../api/axios';
-import { useNotifications } from '../../hooks/swr';
+import { useCurrentUser, useNotifications } from '../../hooks/swr';
 import { toast } from '../../utils/toast';
+import { triggerMealReminderCheck } from '../../utils/mealReminder';
 import {
   registerServiceWorker,
   subscribeToPushNotifications,
@@ -43,6 +44,7 @@ const NotificationBellDropdown = ({
   const [permissionStatus, setPermissionStatus] = useState<string>('default');
   const dropdownRef = useRef<HTMLDivElement>(null);
 
+  const { data: currentUser } = useCurrentUser();
   const { data, mutate } = useNotifications();
   const notifications = useMemo(() => data?.notifications || [], [data?.notifications]);
   const unreadCount = data?.unreadCount || 0;
@@ -69,6 +71,20 @@ const NotificationBellDropdown = ({
     }
     prevNotificationsRef.current = currentIds;
   }, [data?.notifications]);
+
+  useEffect(() => {
+    if (
+      !data?.notifications ||
+      currentUser?.role !== 'USER' ||
+      currentUser?.onboardingCompleted === false
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void triggerMealReminderCheck();
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [data?.notifications, currentUser?.role, currentUser?.onboardingCompleted]);
 
   useEffect(() => {
     registerServiceWorker();

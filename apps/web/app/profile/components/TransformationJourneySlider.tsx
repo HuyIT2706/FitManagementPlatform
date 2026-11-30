@@ -13,6 +13,7 @@ import type {
   ProgressPhotoItem,
 } from "../../../interface";
 import { toastStore } from "../../../utils/toast/toastStore";
+import { getMediaUrl } from "../../../utils/avatar";
 
 const ProgressPhotoUploadModal = dynamic(
   () => import("./ProgressPhotoUploadModal"),
@@ -250,7 +251,7 @@ const TransformationJourneySlider = ({
           decoding="async"
           loading="eager"
           className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
-          src={afterPhoto.photoUrl}
+          src={getMediaUrl(afterPhoto.photoUrl) || ""}
         />
         <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 px-2.5 py-0.5 sm:px-3 sm:py-1 bg-surface-dim/90 backdrop-blur-md border border-green-light rounded-lg text-green-light text-[11px] sm:text-xs font-bold z-20 pointer-events-none shadow-lg">
           Hiện tại{afterWeight && afterWeight > 0 ? ` • ${afterWeight} kg` : ""}
@@ -271,7 +272,7 @@ const TransformationJourneySlider = ({
                 ? `${containerRef.current.clientWidth}px`
                 : "100%",
             }}
-            src={beforePhoto.photoUrl}
+            src={getMediaUrl(beforePhoto.photoUrl) || ""}
           />
           <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 px-2.5 py-0.5 sm:px-3 sm:py-1 bg-surface-dim/90 backdrop-blur-md border border-white/20 rounded-lg text-on-surface text-[11px] sm:text-xs font-bold pointer-events-none shadow-lg">
             Bắt đầu{beforeWeight && beforeWeight > 0 ? ` • ${beforeWeight} kg` : ""}

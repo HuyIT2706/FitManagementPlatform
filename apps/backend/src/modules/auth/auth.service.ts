@@ -9,6 +9,10 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import {
+  sqlCacheableAvatarUrl,
+  toCacheableAvatarUrl,
+} from '../../common/utils/media-url.util';
 import * as bcrypt from 'bcryptjs';
 import {
   IsEmail,
@@ -161,6 +165,7 @@ export class AuthService {
     const ptBindStatus = status || null;
     return {
       ...trainer,
+      avatarUrl: toCacheableAvatarUrl(trainer.id, trainer.avatarUrl),
       status: ptBindStatus,
       isApproved: ptBindStatus === 'APPROVED',
       isPending: ptBindStatus === 'PENDING',
@@ -181,7 +186,7 @@ export class AuthService {
                 'trainer', json_build_object(
                   'id', t."id",
                   'fullName', t."fullName",
-                  'avatarUrl', t."avatarUrl",
+                  'avatarUrl', ${sqlCacheableAvatarUrl('t."id"', 't."avatarUrl"')},
                   'phone', t."phone",
                   'email', t."email"
                 )
@@ -392,7 +397,7 @@ export class AuthService {
         email: user.email,
         name: user.fullName,
         role: user.role,
-        avatarUrl: user.avatarUrl,
+        avatarUrl: toCacheableAvatarUrl(user.id, user.avatarUrl),
         onboardingCompleted: user.onboardingCompleted,
       },
     };
@@ -442,7 +447,7 @@ export class AuthService {
         email: user.email,
         name: user.fullName,
         fullName: user.fullName,
-        avatarUrl: user.avatarUrl,
+        avatarUrl: toCacheableAvatarUrl(user.id, user.avatarUrl),
         role: user.role,
         isApprovedPt:
           user.role === 'PT' ? user.ptApplication?.status === 'APPROVED' : true,
@@ -548,7 +553,7 @@ export class AuthService {
           email: user.email,
           fullName: user.fullName,
           name: user.fullName,
-          avatar: user.avatarUrl,
+          avatar: toCacheableAvatarUrl(user.id, user.avatarUrl),
           role: user.role,
           isApprovedPt,
           isPendingPtApproval: isPendingPt,

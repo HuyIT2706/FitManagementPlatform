@@ -17,7 +17,7 @@ interface AuthenticatedRequest {
   };
 }
 
-const ROLE_CACHE_TTL_MS = 15_000;
+const ROLE_CACHE_TTL_MS = 120_000;
 const ROLE_CACHE_MAX_SIZE = 1000;
 const roleCache = new Map<string, { role: Role; expiresAt: number }>();
 

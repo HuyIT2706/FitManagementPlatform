@@ -15,6 +15,12 @@ import {
   upsertRecentBodyMetric,
 } from '../../../common/utils/body-metric.util';
 import { PrismaService } from '../../../prisma/prisma.service';
+import {
+  sqlCacheableAvatarUrl,
+  sqlCacheableProgressPhotoUrl,
+  toCacheableAvatarUrl,
+  toCacheableProgressPhotoUrl,
+} from '../../../common/utils/media-url.util';
 import { DEFAULT_AVATAR_URL, verifyPtOwnsStudent } from '../utils/pt.helper';
 
 interface ScheduleWithExercisesRow {
@@ -60,6 +66,7 @@ interface StudentDetailRawPackage {
 }
 
 interface StudentDetailRawPhoto {
+  id?: string;
   photoUrl: string;
   tag: string | null;
 }
@@ -213,7 +220,7 @@ export class PtInbodyService {
           u."id" AS "id",
           u."fullName" AS "fullName",
           u."email" AS "email",
-          u."avatarUrl" AS "avatarUrl",
+          ${sqlCacheableAvatarUrl('u."id"', 'u."avatarUrl"')} AS "avatarUrl",
           u."phone" AS "phone",
           u."gender"::text AS "gender",
           u."height" AS "height",
@@ -316,7 +323,8 @@ export class PtInbodyService {
           CASE
             WHEN u."id" IS NOT NULL AND ${includePhotos} THEN (
               SELECT json_build_object(
-                'photoUrl', pp."photoUrl",
+                'id', pp."id",
+                'photoUrl', ${sqlCacheableProgressPhotoUrl('pp."id"', 'pp."photoUrl"')},
                 'tag', pp."tag"
               )
               FROM "progress_photos" pp
@@ -330,7 +338,8 @@ export class PtInbodyService {
           CASE
             WHEN u."id" IS NOT NULL AND ${includePhotos} THEN (
               SELECT json_build_object(
-                'photoUrl', pp."photoUrl",
+                'id', pp."id",
+                'photoUrl', ${sqlCacheableProgressPhotoUrl('pp."id"', 'pp."photoUrl"')},
                 'tag', pp."tag"
               )
               FROM "progress_photos" pp
@@ -523,6 +532,7 @@ export class PtInbodyService {
           },
           orderBy: { takenAt: 'desc' },
           select: {
+            id: true,
             photoUrl: true,
             tag: true,
           },
@@ -541,6 +551,7 @@ export class PtInbodyService {
           },
           orderBy: { takenAt: 'desc' },
           select: {
+            id: true,
             photoUrl: true,
             tag: true,
           },
@@ -640,7 +651,9 @@ export class PtInbodyService {
     return {
       id: student.id,
       fullName: student.fullName,
-      avatarUrl: student.avatarUrl || DEFAULT_AVATAR_URL,
+      avatarUrl:
+        toCacheableAvatarUrl(student.id, student.avatarUrl) ||
+        DEFAULT_AVATAR_URL,
       email: student.email,
       phone: student.phone || undefined,
       gender: student.gender || 'MALE',
@@ -669,8 +682,22 @@ export class PtInbodyService {
         ? {}
         : {
             beforeAfterPhotos: {
-              beforeUrl: beforePhoto?.photoUrl || undefined,
-              afterUrl: afterPhoto?.photoUrl || undefined,
+              beforeUrl: beforePhoto?.photoUrl
+                ? beforePhoto.id
+                  ? toCacheableProgressPhotoUrl(
+                      beforePhoto.id,
+                      beforePhoto.photoUrl,
+                    )
+                  : beforePhoto.photoUrl
+                : undefined,
+              afterUrl: afterPhoto?.photoUrl
+                ? afterPhoto.id
+                  ? toCacheableProgressPhotoUrl(
+                      afterPhoto.id,
+                      afterPhoto.photoUrl,
+                    )
+                  : afterPhoto.photoUrl
+                : undefined,
               beforeWeight,
               afterWeight,
             },
@@ -796,6 +823,7 @@ export class PtInbodyService {
 
       return {
         ...p,
+        photoUrl: toCacheableProgressPhotoUrl(p.id, p.photoUrl),
         tag: cleanTag,
         weightAtTime,
       };
@@ -843,7 +871,7 @@ export class PtInbodyService {
             ac."hasAccess",
             pp."id",
             pp."userId",
-            pp."photoUrl",
+            ${sqlCacheableProgressPhotoUrl('pp."id"', 'pp."photoUrl"')} AS "photoUrl",
             pp."tag",
             pp."takenAt",
             m."earliestWeight",
@@ -963,6 +991,7 @@ export class PtInbodyService {
 
     return {
       ...created,
+      photoUrl: toCacheableProgressPhotoUrl(created.id, created.photoUrl),
       tag: dto.tag || 'AFTER',
       weightAtTime: dto.weightAtTime || null,
     };

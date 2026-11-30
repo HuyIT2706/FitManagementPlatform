@@ -3,6 +3,7 @@
 import React from 'react';
 import { Award, Dumbbell, Users } from 'lucide-react';
 import type { AdminPtPerformanceCardProps } from '../../../interface';
+import { getAvatarUrl } from '../../../utils/avatar';
 
 const AdminPtPerformanceCard = ({
   ptPerformance = [],
@@ -60,7 +61,7 @@ const AdminPtPerformanceCard = ({
                 {pt.avatarUrl ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
-                    src={pt.avatarUrl}
+                    src={getAvatarUrl(pt.avatarUrl)}
                     alt={pt.fullName}
                     className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-white/10 shrink-0"
                   />

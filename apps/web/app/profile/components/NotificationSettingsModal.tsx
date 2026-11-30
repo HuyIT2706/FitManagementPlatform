@@ -1,14 +1,24 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { X, Check } from "lucide-react";
+import { X, Check, BellRing } from "lucide-react";
+import apiClient from "../../../api/axios";
 import toast from "../../../utils/toast";
+import {
+  autoSyncPushSubscription,
+  getNotificationPermissionStatus,
+  subscribeToPushNotifications,
+} from "../../../utils/pushNotification";
+import {
+  NOTIFICATION_SETTINGS_STORAGE_KEY,
+  triggerMealReminderCheck,
+} from "../../../utils/mealReminder";
 import type {
   NotificationSettingsModalProps,
   NotificationOptions,
 } from "../../../interface";
 
-const STORAGE_KEY = "fit_notification_settings";
+const STORAGE_KEY = NOTIFICATION_SETTINGS_STORAGE_KEY;
 
 const defaultSettings: NotificationOptions = {
   mealReminders: true,
@@ -25,9 +35,11 @@ const NotificationSettingsModal = ({
   const [settings, setSettings] =
     useState<NotificationOptions>(defaultSettings);
   const [isSaved, setIsSaved] = useState(false);
+  const [pushStatus, setPushStatus] = useState<string>("default");
 
   useEffect(() => {
     if (typeof window !== "undefined") {
+      setPushStatus(getNotificationPermissionStatus());
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
@@ -53,11 +65,48 @@ const NotificationSettingsModal = ({
     });
   };
 
-  const handleSave = () => {
+  const handleEnableBackgroundPush = async () => {
+    const ok = await subscribeToPushNotifications();
+    setPushStatus(getNotificationPermissionStatus());
+    if (ok) {
+      void apiClient
+        .patch("/notifications/settings", { pushNotifications: true })
+        .catch(() => {});
+    }
+  };
+
+  const handleSave = async () => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      const anyReminderEnabled = Boolean(
+        settings.mealReminders ||
+          settings.workoutSchedule ||
+          settings.ptReviews ||
+          settings.waterReminders ||
+          settings.weeklyReport,
+      );
+
+      if (anyReminderEnabled) {
+        const currentPerm = getNotificationPermissionStatus();
+        if (currentPerm === "default") {
+          await subscribeToPushNotifications();
+        } else if (currentPerm === "granted") {
+          await autoSyncPushSubscription();
+        }
+        setPushStatus(getNotificationPermissionStatus());
+      }
+
+      void apiClient
+        .patch("/notifications/settings", {
+          pushNotifications: anyReminderEnabled,
+        })
+        .catch(() => {});
+
       setIsSaved(true);
       toast.success("Đã lưu tùy chọn thông báo thành công!");
+      if (settings.mealReminders) {
+        void triggerMealReminderCheck({ force: true });
+      }
       setTimeout(() => {
         setIsSaved(false);
         onClose();
@@ -127,6 +176,39 @@ const NotificationSettingsModal = ({
           </h3>
         </div>
 
+        {/* Background Push Status Banner (Closed-Browser Notifications) */}
+        {pushStatus !== "unsupported" && (
+          <div
+            className={`rounded-xl sm:rounded-2xl p-3 sm:p-3.5 border flex items-center justify-between gap-2.5 text-xs ${
+              pushStatus === "granted"
+                ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-[#10b981]"
+                : pushStatus === "denied"
+                  ? "bg-rose-500/10 border-rose-500/25 text-rose-600 dark:text-rose-400"
+                  : "bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <BellRing size={16} className="shrink-0" />
+              <span className="leading-snug font-medium">
+                {pushStatus === "granted"
+                  ? "Đã bật Web Push — vẫn nhận nhắc bữa ăn ngay cả khi đóng trình duyệt."
+                  : pushStatus === "denied"
+                    ? "Trình duyệt đang chặn thông báo nền. Vui lòng cho phép trong cài đặt trình duyệt để nhận push khi tắt app."
+                    : "Bật Web Push để nhận nhắc nhở bữa ăn ngay cả khi đã tắt trình duyệt."}
+              </span>
+            </div>
+            {pushStatus === "default" && (
+              <button
+                type="button"
+                onClick={() => void handleEnableBackgroundPush()}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+              >
+                Bật Push
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Toggles List */}
         <div className="space-y-3 max-h-[60vh] sm:max-h-[65vh] overflow-y-auto pr-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
           {toggleItems.map((item) => {
@@ -180,7 +262,7 @@ const NotificationSettingsModal = ({
           </button>
           <button
             type="button"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             className="flex-1 py-2.5 sm:py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 dark:bg-primary dark:hover:bg-primary/90 text-white dark:text-dark-slate text-sm font-extrabold shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
           >
             {isSaved ? (

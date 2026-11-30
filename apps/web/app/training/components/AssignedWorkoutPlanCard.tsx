@@ -3,6 +3,7 @@
 
 import { Dumbbell, UserCheck, Flame } from 'lucide-react';
 import type { AssignedWorkoutPlanCardProps, ExerciseItem } from '../../../interface';
+import { getMediaUrl } from '../../../utils/avatar';
 
 const DEFAULT_EXERCISE_IMG =
   'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?auto=format&fit=crop&w=800&q=80';
@@ -17,7 +18,7 @@ const AssignedWorkoutPlanCard = ({
   }
 
   const { coachName, coachAvatar, scheduleTitle, note, exercises } = assignedWorkoutPlan;
-  const resolvedCoachAvatar = coachAvatar || coachAvatarFallback;
+  const resolvedCoachAvatar = getMediaUrl(coachAvatar || coachAvatarFallback);
 
   return (
     <div className="space-y-3 sm:space-y-4">

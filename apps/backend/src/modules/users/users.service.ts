@@ -1,4 +1,9 @@
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import type {
   ActivityLevel,
   Gender,
@@ -9,6 +14,13 @@ import type {
 import { PrismaService } from '../../prisma/prisma.service';
 import { OnboardingDto } from './dto/onboarding.dto';
 import { upsertRecentBodyMetric } from '../../common/utils/body-metric.util';
+import {
+  computeMediaVersionHash,
+  decodeSafeDataImageUri,
+  isCacheableMediaProxyUrl,
+  sqlCacheableAvatarUrl,
+  toCacheableAvatarUrl,
+} from '../../common/utils/media-url.util';
 
 interface GetMeRawRow {
   id: string;
@@ -150,6 +162,43 @@ export class UsersService {
     };
   }
 
+  async getAvatarMedia(
+    userId: string,
+    version?: string,
+  ): Promise<{
+    mimeType?: string;
+    buffer?: Buffer;
+    redirectUrl?: string;
+    versionMatched?: boolean;
+  }> {
+    if (!userId) {
+      throw new NotFoundException('Không tìm thấy ảnh đại diện');
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { avatarUrl: true },
+    });
+    const rawUrl = user?.avatarUrl?.trim();
+    if (!rawUrl) {
+      throw new NotFoundException('Người dùng chưa có ảnh đại diện');
+    }
+
+    const decoded = decodeSafeDataImageUri(rawUrl);
+    if (decoded) {
+      const expectedVersion = computeMediaVersionHash(userId, rawUrl);
+      return {
+        mimeType: decoded.mimeType,
+        buffer: decoded.buffer,
+        versionMatched: Boolean(version && version === expectedVersion),
+      };
+    }
+
+    if (/^https?:\/\//i.test(rawUrl)) {
+      return { redirectUrl: rawUrl };
+    }
+    throw new NotFoundException('Định dạng ảnh đại diện không hợp lệ');
+  }
+
   private async fetchMeAggregated(userId: string) {
     if (typeof this.prisma.$queryRaw === 'function') {
       try {
@@ -158,7 +207,7 @@ export class UsersService {
             u."id",
             u."email",
             u."fullName",
-            u."avatarUrl",
+            ${sqlCacheableAvatarUrl('u."id"', 'u."avatarUrl"')} AS "avatarUrl",
             u."phone",
             u."role"::text AS "role",
             u."gender"::text AS "gender",
@@ -204,7 +253,7 @@ export class UsersService {
                 'trainer', json_build_object(
                   'id', t."id",
                   'fullName', t."fullName",
-                  'avatarUrl', t."avatarUrl",
+                  'avatarUrl', ${sqlCacheableAvatarUrl('t."id"', 't."avatarUrl"')},
                   'phone', t."phone",
                   'email', t."email"
                 )
@@ -426,6 +475,10 @@ export class UsersService {
       const assignedPt = studentProfile?.trainer
         ? {
             ...studentProfile.trainer,
+            avatarUrl: toCacheableAvatarUrl(
+              studentProfile.trainer.id,
+              studentProfile.trainer.avatarUrl,
+            ),
             status: ptBindStatus,
             isApproved: ptBindStatus === 'APPROVED',
             isPending: ptBindStatus === 'PENDING',
@@ -528,6 +581,7 @@ export class UsersService {
 
       return {
         ...user,
+        avatarUrl: toCacheableAvatarUrl(user.id, user.avatarUrl),
         nutritionTargets,
         bodyMetrics,
         ptApplication,
@@ -582,6 +636,7 @@ export class UsersService {
         if (basicUser) {
           return {
             ...basicUser,
+            avatarUrl: toCacheableAvatarUrl(basicUser.id, basicUser.avatarUrl),
             initialWeight: basicUser.targetWeight || 70,
             isApprovedPt: basicUser.role === 'PT',
             ptApplicationStatus: 'APPROVED',
@@ -906,7 +961,12 @@ export class UsersService {
 
     if (dto.fullName) updateData.fullName = dto.fullName;
     if (dto.phone !== undefined) updateData.phone = dto.phone;
-    if (dto.avatarUrl !== undefined) updateData.avatarUrl = dto.avatarUrl;
+    if (
+      dto.avatarUrl !== undefined &&
+      !isCacheableMediaProxyUrl(dto.avatarUrl)
+    ) {
+      updateData.avatarUrl = dto.avatarUrl;
+    }
 
     const latestMetric = existingUser?.bodyMetrics?.[0];
     const weightChanged =

@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { PTPendingStudentRequest, PTSessionItem } from '@repo/types';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { toCacheableAvatarUrl } from '../../../common/utils/media-url.util';
 
 export const DEFAULT_AVATAR_URL = '/default-avatar.svg';
 export const DEFAULT_MEAL_IMAGE_URL =
@@ -246,7 +247,9 @@ export function formatScheduleSessionItems(
       timeSlot,
       studentId: ws.studentId,
       studentName: student?.fullName || 'Học viên',
-      studentAvatar: student?.avatarUrl || DEFAULT_AVATAR_URL,
+      studentAvatar:
+        toCacheableAvatarUrl(ws.studentId, student?.avatarUrl) ||
+        DEFAULT_AVATAR_URL,
       workoutName: ws.title || 'Giáo Án Tập Luyện 1:1',
       status: isCheckedIn ? 'CHECKED_IN' : 'PENDING',
       remainingSessions: overriddenRemaining ?? pkg?.remainingSessions ?? 0,
@@ -280,7 +283,9 @@ export function mapPendingStudentRequest(
     studentName: student?.fullName || 'Học viên',
     studentEmail: student?.email || 'N/A',
     studentPhone: student?.phone || undefined,
-    studentAvatar: student?.avatarUrl || DEFAULT_AVATAR_URL,
+    studentAvatar:
+      toCacheableAvatarUrl(sp.studentId, student?.avatarUrl) ||
+      DEFAULT_AVATAR_URL,
     requestedAt: requestedDate.toISOString(),
     status: normalizeBindStatus(sp.status),
   };

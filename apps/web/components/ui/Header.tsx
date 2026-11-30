@@ -8,6 +8,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { LogOut, User, ChevronDown, ShieldCheck, Sun, Moon, Home, Calendar, Users, BookOpen, Dumbbell, History } from 'lucide-react';
 import type { HeaderProps } from '../../interface';
 import { getAvatarUrl } from '../../utils/avatar';
+import { prefetchRouteData } from '../../utils/routePrefetch';
 import { useTheme } from '../../context/ThemeContext';
 import NotificationBellDropdown from '../notifications/NotificationBellDropdown';
 import { performLogout } from '../../utils/logout';
@@ -125,6 +126,8 @@ const Header = ({ userData, onLogout }: HeaderProps) => {
                 <Link
                   key={item.href}
                   href={item.href}
+                  onMouseEnter={() => prefetchRouteData(item.href)}
+                  onTouchStart={() => prefetchRouteData(item.href)}
                   className={`px-2.5 lg:px-3.5 py-1.5 rounded-full text-xs font-bold transition-all relative flex items-center gap-1.5 lg:gap-2 group cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'text-primary font-bold'

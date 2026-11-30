@@ -7,6 +7,12 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import type { CreateProgressPhotoDto, CreateBodyMetricDto } from '@repo/types';
 import { upsertRecentBodyMetric } from '../../common/utils/body-metric.util';
+import {
+  computeMediaVersionHash,
+  decodeSafeDataImageUri,
+  sqlCacheableProgressPhotoUrl,
+  toCacheableProgressPhotoUrl,
+} from '../../common/utils/media-url.util';
 
 interface ProgressPhotoRow {
   id: string;
@@ -30,6 +36,44 @@ interface ProgressPhotoRawRow {
 export class ProgressService {
   private readonly logger = new Logger(ProgressService.name);
   constructor(private readonly prisma: PrismaService) {}
+
+  async getProgressPhotoMedia(
+    photoId: string,
+    version?: string,
+  ): Promise<{
+    mimeType?: string;
+    buffer?: Buffer;
+    redirectUrl?: string;
+  }> {
+    if (!photoId) {
+      throw new NotFoundException('Không tìm thấy ảnh tiến trình');
+    }
+    const photo = await this.prisma.progressPhoto.findUnique({
+      where: { id: photoId },
+      select: { photoUrl: true },
+    });
+    const rawUrl = photo?.photoUrl?.trim();
+    if (!rawUrl) {
+      throw new NotFoundException('Không tìm thấy ảnh tiến trình');
+    }
+
+    const decoded = decodeSafeDataImageUri(rawUrl);
+    if (decoded) {
+      const expectedVersion = computeMediaVersionHash(photoId, rawUrl);
+      if (!version || version !== expectedVersion) {
+        throw new ForbiddenException('Không có quyền truy cập ảnh này');
+      }
+      return {
+        mimeType: decoded.mimeType,
+        buffer: decoded.buffer,
+      };
+    }
+
+    if (/^https?:\/\//i.test(rawUrl)) {
+      return { redirectUrl: rawUrl };
+    }
+    throw new NotFoundException('Định dạng ảnh không hợp lệ');
+  }
 
   async getPhotos(userId: string, limit: number = 60) {
     if (!userId || typeof userId !== 'string') return [];
@@ -66,7 +110,7 @@ export class ProgressService {
             SELECT
               pp."id",
               pp."userId",
-              pp."photoUrl",
+              ${sqlCacheableProgressPhotoUrl('pp."id"', 'pp."photoUrl"')} AS "photoUrl",
               pp."tag",
               pp."takenAt",
               m."earliestWeight",
@@ -163,6 +207,7 @@ export class ProgressService {
 
       return {
         ...p,
+        photoUrl: toCacheableProgressPhotoUrl(p.id, p.photoUrl),
         tag: cleanTag,
         weightAtTime,
       };
@@ -193,6 +238,7 @@ export class ProgressService {
 
     return {
       ...created,
+      photoUrl: toCacheableProgressPhotoUrl(created.id, created.photoUrl),
       tag: dto.tag || 'AFTER',
       weightAtTime: dto.weightAtTime || null,
     };

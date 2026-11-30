@@ -1,6 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  sqlCacheableAvatarUrl,
+  toCacheableAvatarUrl,
+} from '../../common/utils/media-url.util';
 import type {
   ExerciseDetailResponse,
   ExerciseItem,
@@ -48,6 +52,7 @@ const WORKOUT_SCHEDULE_SELECT = {
 interface AssignedMealPlanRawRow {
   tdee: number | null;
   trainer: {
+    id?: string;
     fullName: string;
     avatarUrl: string | null;
   } | null;
@@ -62,6 +67,7 @@ interface AssignedWorkoutMetaRawRow {
   email: string;
   fullName: string;
   trainer: {
+    id?: string;
     fullName: string;
     avatarUrl: string | null;
   } | null;
@@ -598,7 +604,8 @@ export class WorkoutService {
     lite = false,
   ): Promise<MealPlanAssigned | null> {
     let userTdee: number | null = null;
-    let trainer: { fullName: string; avatarUrl?: string | null } | undefined;
+    let trainer:
+      { id?: string; fullName: string; avatarUrl?: string | null } | undefined;
     let nutritionTargets: Array<{
       targetCalo: number;
       prescribedMealPlan: string | null;
@@ -613,8 +620,9 @@ export class WorkoutService {
             u."tdee",
             (
               SELECT json_build_object(
+                'id', t."id",
                 'fullName', t."fullName",
-                'avatarUrl', CASE WHEN ${includeAvatar} THEN t."avatarUrl" ELSE NULL END
+                'avatarUrl', CASE WHEN ${includeAvatar} THEN ${sqlCacheableAvatarUrl('t."id"', 't."avatarUrl"')} ELSE NULL END
               )
               FROM "student_profiles" sp
               JOIN "users" t ON t."id" = sp."trainerId"
@@ -666,8 +674,8 @@ export class WorkoutService {
         select: {
           status: true,
           trainer: lite
-            ? { select: { fullName: true } }
-            : { select: { fullName: true, avatarUrl: true } },
+            ? { select: { id: true, fullName: true } }
+            : { select: { id: true, fullName: true, avatarUrl: true } },
         },
       });
       nutritionTargets = await this.prisma.nutritionTarget.findMany({
@@ -724,7 +732,11 @@ export class WorkoutService {
     const coachName = trainer
       ? `Coach ${trainer.fullName}`
       : 'Hệ Thống NutriCore';
-    const coachAvatar = lite ? undefined : trainer?.avatarUrl || undefined;
+    const coachAvatar = lite
+      ? undefined
+      : (trainer?.id
+          ? toCacheableAvatarUrl(trainer.id, trainer.avatarUrl)
+          : trainer?.avatarUrl) || undefined;
 
     // Use DB target calories or fallback to user TDEE/default
     const targetKcal = Math.round(latestTarget?.targetCalo || userTdee || 2000);
@@ -813,7 +825,8 @@ export class WorkoutService {
 
   async getAssignedWorkoutPlan(userId: string, lite = false) {
     let user: { id: string; email: string; fullName: string } | null = null;
-    let trainer: { fullName: string; avatarUrl?: string | null } | undefined;
+    let trainer:
+      { id?: string; fullName: string; avatarUrl?: string | null } | undefined;
     let chosenCandidateId: string | null = null;
 
     const includeAvatar = !lite;
@@ -826,8 +839,9 @@ export class WorkoutService {
             u."fullName",
             (
               SELECT json_build_object(
+                'id', t."id",
                 'fullName', t."fullName",
-                'avatarUrl', CASE WHEN ${includeAvatar} THEN t."avatarUrl" ELSE NULL END
+                'avatarUrl', CASE WHEN ${includeAvatar} THEN ${sqlCacheableAvatarUrl('t."id"', 't."avatarUrl"')} ELSE NULL END
               )
               FROM "student_profiles" sp
               JOIN "users" t ON t."id" = sp."trainerId"
@@ -888,8 +902,8 @@ export class WorkoutService {
           select: {
             status: true,
             trainer: lite
-              ? { select: { fullName: true } }
-              : { select: { fullName: true, avatarUrl: true } },
+              ? { select: { id: true, fullName: true } }
+              : { select: { id: true, fullName: true, avatarUrl: true } },
           },
         });
         const scheduleCandidates = await this.prisma.workoutSchedule.findMany({
@@ -991,7 +1005,11 @@ export class WorkoutService {
     const coachName = trainer
       ? `Coach ${trainer.fullName}`
       : 'Hệ Thống NutriCore';
-    const coachAvatar = lite ? undefined : trainer?.avatarUrl || undefined;
+    const coachAvatar = lite
+      ? undefined
+      : (trainer?.id
+          ? toCacheableAvatarUrl(trainer.id, trainer.avatarUrl)
+          : trainer?.avatarUrl) || undefined;
 
     let exercises: Array<{
       id: string;

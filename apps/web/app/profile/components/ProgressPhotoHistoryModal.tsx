@@ -4,6 +4,7 @@
 import { createPortal } from "react-dom";
 import { Trash2, X } from "lucide-react";
 import type { ProgressPhotoItem } from "../../../interface";
+import { getMediaUrl } from "../../../utils/avatar";
 
 export interface ProgressPhotoHistoryModalProps {
   photos: ProgressPhotoItem[];
@@ -66,7 +67,7 @@ const ProgressPhotoHistoryModal = ({
                 >
                   <div className="h-64 sm:h-72 w-full relative">
                     <img
-                      src={photo.photoUrl}
+                      src={getMediaUrl(photo.photoUrl) || ""}
                       alt={photo.tag || "Ảnh tiến trình"}
                       loading="lazy"
                       decoding="async"

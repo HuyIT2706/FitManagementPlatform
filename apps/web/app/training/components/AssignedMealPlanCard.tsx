@@ -2,6 +2,7 @@
 'use client';
 import { Utensils, Coffee, Sun, Moon, Apple } from 'lucide-react';
 import type { AssignedMealPlanCardProps } from '../../../interface';
+import { getMediaUrl } from '../../../utils/avatar';
 
 const AssignedMealPlanCard = ({
   assignedMealPlan,
@@ -105,7 +106,7 @@ const AssignedMealPlanCard = ({
           <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-primary/20 flex items-center justify-center text-primary font-bold overflow-hidden border border-primary/40 shrink-0">
             {assignedMealPlan?.coachAvatar || coachAvatarFallback ? (
               <img
-                src={assignedMealPlan?.coachAvatar || coachAvatarFallback}
+                src={getMediaUrl(assignedMealPlan?.coachAvatar || coachAvatarFallback)}
                 alt="Coach Avatar"
                 className="w-full h-full object-cover"
               />

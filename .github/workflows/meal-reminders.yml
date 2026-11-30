@@ -1,0 +1,42 @@
+name: Scheduled Meal Reminders (Web Push)
+
+on:
+  schedule:
+    # Runs at Vietnam meal windows (UTC+7 -> UTC):
+    # 08:15 VN (Breakfast: 07:00-11:29), 12:30 VN (Lunch: 11:30-14:59),
+    # 16:00 VN (Snack: 15:00-17:59), 19:30 VN (Dinner: 18:00-22:59)
+    - cron: '15 1 * * *'
+    - cron: '30 5 * * *'
+    - cron: '0 9 * * *'
+    - cron: '30 12 * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-meal-reminders:
+    name: Trigger Meal Reminder Push Notifications
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Backend Meal Reminder Cron Endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          BACKEND_API_URL: ${{ secrets.BACKEND_API_URL || 'https://nutricore-be.vercel.app' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::warning::CRON_SECRET secret is not configured in GitHub Repository Secrets. Skipping meal reminder dispatch."
+            exit 0
+          fi
+
+          BASE_URL="${BACKEND_API_URL%/}"
+          HTTP_STATUS=$(curl -sS -o response.json -w "%{http_code}" \
+            -X POST "${BASE_URL}/notifications/cron/meal-reminders" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json")
+
+          echo "HTTP Status: ${HTTP_STATUS}"
+          cat response.json || true
+          echo ""
+
+          if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            echo "::error::Meal reminder cron request failed with HTTP ${HTTP_STATUS}"
+            exit 1
+          fi

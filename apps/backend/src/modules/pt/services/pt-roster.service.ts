@@ -13,6 +13,10 @@ import type {
   UpdateStudentSessionsDto,
 } from '@repo/types';
 import { PrismaService } from '../../../prisma/prisma.service';
+import {
+  isCacheableMediaProxyUrl,
+  toCacheableAvatarUrl,
+} from '../../../common/utils/media-url.util';
 import { NotificationsService } from '../../notifications/notifications.service';
 import {
   DEFAULT_AVATAR_URL,
@@ -201,7 +205,9 @@ export class PtRosterService {
         );
 
       const coachName = ptUser ? `Coach ${ptUser.fullName}` : 'Coach PT';
-      const coachAvatar = lite ? undefined : ptUser?.avatarUrl || undefined;
+      const coachAvatar = lite
+        ? undefined
+        : toCacheableAvatarUrl(ptUserId, ptUser?.avatarUrl) || undefined;
 
       const validApprovedProfiles = (approvedProfiles || []).filter((sp) =>
         Boolean(sp && sp.student),
@@ -252,7 +258,11 @@ export class PtRosterService {
         return {
           id: student?.id || sp.studentId,
           fullName: student?.fullName || 'Học viên',
-          avatarUrl: student?.avatarUrl || DEFAULT_AVATAR_URL,
+          avatarUrl:
+            toCacheableAvatarUrl(
+              student?.id || sp.studentId,
+              student?.avatarUrl,
+            ) || DEFAULT_AVATAR_URL,
           packageName: pkg ? 'Gói PT 1:1' : 'Gói Tiêu chuẩn',
           remainingSessions,
           totalSessions,
@@ -326,7 +336,16 @@ export class PtRosterService {
         const rows = await this.prisma.$queryRaw<DashboardAggregatedRawRow[]>`
           SELECT
             u."fullName" AS "coachFullName",
-            CASE WHEN ${includeFullData} THEN u."avatarUrl" ELSE NULL END AS "coachAvatar",
+            CASE
+              WHEN ${includeFullData} THEN (
+                CASE
+                  WHEN u."avatarUrl" ~* '^data:image/(jpeg|jpg|png|webp|gif|avif);base64,'
+                  THEN '/users/' || u."id" || '/avatar?v=' || substr(md5(u."id" || ':' || u."avatarUrl"), 1, 16)
+                  ELSE u."avatarUrl"
+                END
+              )
+              ELSE NULL
+            END AS "coachAvatar",
             (
               SELECT COALESCE(json_agg(ap_row.item), '[]'::json)
               FROM (
@@ -336,7 +355,11 @@ export class PtRosterService {
                   'student', json_build_object(
                     'id', st."id",
                     'fullName', st."fullName",
-                    'avatarUrl', st."avatarUrl",
+                    'avatarUrl', CASE
+                      WHEN st."avatarUrl" ~* '^data:image/(jpeg|jpg|png|webp|gif|avif);base64,'
+                      THEN '/users/' || st."id" || '/avatar?v=' || substr(md5(st."id" || ':' || st."avatarUrl"), 1, 16)
+                      ELSE st."avatarUrl"
+                    END,
                     'userPackages', (
                       SELECT COALESCE(
                         json_agg(mp_row.item ORDER BY mp_row."startDate" DESC),
@@ -432,7 +455,11 @@ export class PtRosterService {
                       'fullName', st."fullName",
                       'email', st."email",
                       'phone', st."phone",
-                      'avatarUrl', st."avatarUrl"
+                      'avatarUrl', CASE
+                        WHEN st."avatarUrl" ~* '^data:image/(jpeg|jpg|png|webp|gif|avif);base64,'
+                        THEN '/users/' || st."id" || '/avatar?v=' || substr(md5(st."id" || ':' || st."avatarUrl"), 1, 16)
+                        ELSE st."avatarUrl"
+                      END
                     )
                   )
                   ORDER BY sp."assignedAt" DESC
@@ -901,7 +928,11 @@ export class PtRosterService {
             st."fullName" AS "studentFullName",
             st."email" AS "studentEmail",
             st."phone" AS "studentPhone",
-            st."avatarUrl" AS "studentAvatarUrl"
+            CASE
+              WHEN st."avatarUrl" ~* '^data:image/(jpeg|jpg|png|webp|gif|avif);base64,'
+              THEN '/users/' || st."id" || '/avatar?v=' || substr(md5(st."id" || ':' || st."avatarUrl"), 1, 16)
+              ELSE st."avatarUrl"
+            END AS "studentAvatarUrl"
           FROM "student_profiles" sp
           JOIN "users" st ON st."id" = sp."studentId"
           WHERE sp."trainerId" = ${ptUserId}
@@ -1646,7 +1677,11 @@ export class PtRosterService {
             u."fullName",
             u."email",
             u."phone",
-            u."avatarUrl",
+            CASE
+              WHEN u."avatarUrl" ~* '^data:image/(jpeg|jpg|png|webp|gif|avif);base64,'
+              THEN '/users/' || u."id" || '/avatar?v=' || substr(md5(u."id" || ':' || u."avatarUrl"), 1, 16)
+              ELSE u."avatarUrl"
+            END AS "avatarUrl",
             pa."bio",
             pa."experienceYears",
             pa."specialties",
@@ -1728,7 +1763,7 @@ export class PtRosterService {
       fullName: row.fullName,
       email: row.email,
       phone: row.phone || undefined,
-      avatarUrl: row.avatarUrl || undefined,
+      avatarUrl: toCacheableAvatarUrl(row.id, row.avatarUrl) || undefined,
       bio: row.bio || 'HLV Cá Nhân Chuyên Nghiệp 1:1',
       experienceYears: row.experienceYears || 3,
       specialties:
@@ -1743,14 +1778,18 @@ export class PtRosterService {
   }
 
   async updatePtProfile(ptUserId: string, dto: UpdatePtProfileInput) {
+    const safeAvatarUrl =
+      dto.avatarUrl && !isCacheableMediaProxyUrl(dto.avatarUrl)
+        ? dto.avatarUrl
+        : undefined;
     const [, existingApp] = await Promise.all([
-      dto.fullName || dto.phone || dto.avatarUrl
+      dto.fullName || dto.phone || safeAvatarUrl
         ? this.prisma.user.update({
             where: { id: ptUserId },
             data: {
               ...(dto.fullName && { fullName: dto.fullName }),
               ...(dto.phone && { phone: dto.phone }),
-              ...(dto.avatarUrl && { avatarUrl: dto.avatarUrl }),
+              ...(safeAvatarUrl && { avatarUrl: safeAvatarUrl }),
             },
           })
         : Promise.resolve(null),

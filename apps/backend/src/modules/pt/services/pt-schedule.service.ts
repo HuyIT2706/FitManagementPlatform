@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import type { PTSessionItem } from '@repo/types';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { toCacheableAvatarUrl } from '../../../common/utils/media-url.util';
 import { NotificationsService } from '../../notifications/notifications.service';
 import {
   CreatePtScheduleBatchInput,
@@ -176,7 +177,9 @@ export class PtScheduleService {
       timeSlot: dto.timeSlot || '08:00 - 09:00',
       studentId: schedule.studentId,
       studentName: schedule.student?.fullName || 'Học viên',
-      studentAvatar: schedule.student?.avatarUrl || DEFAULT_AVATAR_URL,
+      studentAvatar:
+        toCacheableAvatarUrl(schedule.studentId, schedule.student?.avatarUrl) ||
+        DEFAULT_AVATAR_URL,
       workoutName: schedule.title,
       status: 'PENDING' as const,
       remainingSessions: pkg?.remainingSessions ?? 0,

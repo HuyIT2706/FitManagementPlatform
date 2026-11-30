@@ -4,12 +4,15 @@ import {
   Post,
   Patch,
   Body,
+  Headers,
   Param,
   UseGuards,
   Request,
   Res,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
+import { timingSafeEqual } from 'crypto';
 import type {
   Response as ExpressResponse,
   Request as ExpressRequest,
@@ -19,11 +22,24 @@ import {
   IsNotEmpty,
   ValidateNested,
   IsObject,
+  IsOptional,
+  IsBoolean,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { NotificationsService } from './notifications.service';
 import { JwtGuard } from '../auth/jwt.guard';
 import type { RequestWithUser } from '@repo/types';
+
+export class CheckMealReminderDto {
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+export class UpdateNotificationSettingsDto {
+  @IsBoolean()
+  pushNotifications!: boolean;
+}
 
 export class PushSubscriptionKeysDto {
   @IsString()
@@ -148,5 +164,75 @@ export class NotificationsController {
     const userId =
       req.user?.sub || (req.user as unknown as { id?: string })?.id || '';
     return this.notificationsService.markAllAsRead(userId);
+  }
+
+  @UseGuards(JwtGuard)
+  @Patch('settings')
+  async updateSettings(
+    @Request() req: RequestWithUser,
+    @Body() body: UpdateNotificationSettingsDto,
+  ) {
+    const userId =
+      req.user?.sub || (req.user as unknown as { id?: string })?.id || '';
+    return this.notificationsService.updateNotificationSettings(
+      userId,
+      body.pushNotifications,
+    );
+  }
+
+  @UseGuards(JwtGuard)
+  @Post('meal-reminders/check')
+  async checkMealReminders(
+    @Request() req: RequestWithUser,
+    @Body() body: CheckMealReminderDto,
+  ) {
+    if (body?.enabled === false) {
+      return { checked: false, triggered: false, reason: 'disabled_by_user' };
+    }
+    const userId =
+      req.user?.sub || (req.user as unknown as { id?: string })?.id || '';
+    return this.notificationsService.checkAndSendMealReminderForUser(userId);
+  }
+
+  @SkipThrottle()
+  @Get('cron/meal-reminders')
+  async cronMealRemindersGet(
+    @Headers('authorization') authHeader?: string,
+    @Headers('x-cron-secret') cronSecretHeader?: string,
+  ) {
+    this.verifyCronSecret(authHeader, cronSecretHeader);
+    return this.notificationsService.runScheduledMealReminders();
+  }
+
+  @SkipThrottle()
+  @Post('cron/meal-reminders')
+  async cronMealRemindersPost(
+    @Headers('authorization') authHeader?: string,
+    @Headers('x-cron-secret') cronSecretHeader?: string,
+  ) {
+    this.verifyCronSecret(authHeader, cronSecretHeader);
+    return this.notificationsService.runScheduledMealReminders();
+  }
+
+  private verifyCronSecret(
+    authHeader?: string,
+    cronSecretHeader?: string,
+  ): void {
+    const expected = process.env.CRON_SECRET?.trim();
+    if (!expected) {
+      throw new UnauthorizedException('CRON_SECRET is not configured');
+    }
+    const bearer = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    const candidate = (cronSecretHeader?.trim() || bearer || '').trim();
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    const candidateBuf = Buffer.from(candidate, 'utf8');
+    if (
+      candidateBuf.length !== expectedBuf.length ||
+      !timingSafeEqual(candidateBuf, expectedBuf)
+    ) {
+      throw new UnauthorizedException('Invalid cron secret');
+    }
   }
 }
