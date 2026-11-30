@@ -7,6 +7,7 @@ import apiClient from '../../api/axios';
 import type { UserDataHome } from '../../interface';
 import { handleRoleRedirect } from '../../utils/authRedirect';
 import { getPendingInvite } from '../../utils/pendingInvite';
+import { writeSwrCache } from '../../utils/swrCache';
 import AppLoading from '../ui/AppLoading';
 
 /**
@@ -34,6 +35,7 @@ export default function RootAuthGate({
       .then((res) => {
         if (cancelled) return;
         if (res.data && res.data.role) {
+          writeSwrCache('me', res.data);
           void globalMutate('/users/me', res.data, false);
           handleRoleRedirect(res.data, router, getPendingInvite());
           return;

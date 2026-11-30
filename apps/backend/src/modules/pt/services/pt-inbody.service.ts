@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import type {
   AssignedExerciseItem,
   CreateProgressPhotoDto,
@@ -33,6 +38,99 @@ interface ScheduleWithExercisesRow {
   }>;
 }
 
+interface StudentDetailRawBodyMetric {
+  weight: number;
+  height: number | null;
+  bodyFat: number | null;
+  muscleMass: number | null;
+  recordedAt: Date | string;
+}
+
+interface StudentDetailRawNutritionTarget {
+  targetCalo: number;
+  targetProtein: number;
+  targetCarbs: number;
+  targetFat: number;
+  prescribedMealPlan: string | null;
+}
+
+interface StudentDetailRawPackage {
+  totalSessions: number;
+  remainingSessions: number;
+}
+
+interface StudentDetailRawPhoto {
+  photoUrl: string;
+  tag: string | null;
+}
+
+interface StudentPhotoRawRow {
+  hasAccess: boolean;
+  id: string | null;
+  userId: string | null;
+  photoUrl: string | null;
+  tag: string | null;
+  takenAt: Date | string | null;
+  earliestWeight: number | null;
+  latestWeight: number | null;
+}
+
+interface ProgressPhotoSummaryRow {
+  id: string;
+  userId: string;
+  photoUrl: string;
+  tag: string | null;
+  takenAt: Date;
+}
+
+interface StudentDetailRawRow {
+  isApprovedPtOwner: boolean;
+  id: string | null;
+  fullName: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  phone: string | null;
+  gender: string | null;
+  height: number | null;
+  goal: string | null;
+  targetWeight: number | null;
+  bodyMetrics: StudentDetailRawBodyMetric[] | null;
+  earliestBodyWeight: number | null;
+  nutritionTargets: StudentDetailRawNutritionTarget[] | null;
+  activePackage: StudentDetailRawPackage | null;
+  chosenScheduleId: string | null;
+  beforePhoto: StudentDetailRawPhoto | null;
+  afterPhoto: StudentDetailRawPhoto | null;
+}
+
+interface StudentBasicProfile {
+  id: string;
+  fullName: string;
+  email: string;
+  avatarUrl: string | null;
+  phone: string | null;
+  gender: string | null;
+  height: number | null;
+  goal: string | null;
+  targetWeight: number | null;
+}
+
+interface NormalizedBodyMetricPoint {
+  weight: number;
+  height: number | null;
+  bodyFat: number | null;
+  muscleMass: number | null;
+  recordedAt: Date;
+}
+
+function parseSqlTimestamp(value: Date | string): Date {
+  if (value instanceof Date) return value;
+  const trimmed = value.trim();
+  const hasTimezone = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(trimmed);
+  const iso = trimmed.includes('T') ? trimmed : trimmed.replace(' ', 'T');
+  return new Date(hasTimezone ? iso : `${iso}Z`);
+}
+
 const WORKOUT_DETAIL_SCHEDULE_SELECT = {
   id: true,
   title: true,
@@ -60,6 +158,8 @@ const WORKOUT_DETAIL_SCHEDULE_SELECT = {
 
 @Injectable()
 export class PtInbodyService {
+  private readonly logger = new Logger(PtInbodyService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async getStudentDetail(
@@ -67,116 +167,334 @@ export class PtInbodyService {
     ptId?: string,
     lite: boolean = false,
   ): Promise<PTStudentDetail> {
-    const [
-      ,
-      student,
-      bodyMetrics,
-      earliestMetric,
-      nutritionTargets,
-      pkg,
-      primarySchedule,
-      beforePhoto,
-      afterPhoto,
-    ] = await Promise.all([
-      ptId
-        ? verifyPtOwnsStudent(this.prisma, ptId, studentId)
-        : Promise.resolve(),
-      this.prisma.user.findUnique({
-        where: { id: studentId },
-        select: {
-          id: true,
-          fullName: true,
-          email: true,
-          avatarUrl: true,
-          phone: true,
-          gender: true,
-          height: true,
-          goal: true,
-          targetWeight: true,
-        },
-      }),
-      this.prisma.bodyMetric.findMany({
-        where: { userId: studentId },
-        orderBy: { recordedAt: 'desc' },
-        take: 10,
-        select: {
-          weight: true,
-          height: true,
-          bodyFat: true,
-          muscleMass: true,
-          recordedAt: true,
-        },
-      }),
-      this.prisma.bodyMetric.findFirst({
-        where: { userId: studentId },
-        orderBy: { recordedAt: 'asc' },
-        select: { weight: true },
-      }),
-      this.prisma.nutritionTarget.findMany({
-        where: { studentId },
-        orderBy: { effectiveDate: 'desc' },
-        take: 5,
-        select: {
-          targetCalo: true,
-          targetProtein: true,
-          targetCarbs: true,
-          targetFat: true,
-          prescribedMealPlan: true,
-        },
-      }),
-      this.prisma.memberPackage.findFirst({
-        where: { userId: studentId, isActive: true },
-        orderBy: { startDate: 'desc' },
-        select: {
-          totalSessions: true,
-          remainingSessions: true,
-        },
-      }),
-      this.prisma.workoutSchedule.findFirst({
-        where: {
-          studentId,
-          OR: [{ exercises: { some: {} } }, { note: { startsWith: '[' } }],
-        },
-        orderBy: { scheduledDate: 'desc' },
-        select: WORKOUT_DETAIL_SCHEDULE_SELECT,
-      }),
-      lite
-        ? Promise.resolve(null)
-        : this.prisma.progressPhoto.findFirst({
-            where: {
-              userId: studentId,
-              OR: [{ tag: 'BEFORE' }, { tag: { startsWith: 'BEFORE|' } }],
-            },
-            orderBy: { takenAt: 'desc' },
-            select: {
-              photoUrl: true,
-              tag: true,
-            },
-          }),
-      lite
-        ? Promise.resolve(null)
-        : this.prisma.progressPhoto.findFirst({
-            where: {
-              userId: studentId,
-              OR: [
-                { tag: 'AFTER' },
-                { tag: { startsWith: 'AFTER|' } },
-                { tag: 'FRONT' },
-              ],
-            },
-            orderBy: { takenAt: 'desc' },
-            select: {
-              photoUrl: true,
-              tag: true,
-            },
-          }),
-    ]);
+    const aggregated = await this.fetchStudentDetailAggregated(
+      studentId,
+      ptId,
+      lite,
+    );
+    if (aggregated) {
+      return aggregated;
+    }
+
+    return this.fetchStudentDetailSequentialFallback(studentId, ptId, lite);
+  }
+
+  private async fetchStudentDetailAggregated(
+    studentId: string,
+    ptId?: string,
+    lite: boolean = false,
+  ): Promise<PTStudentDetail | null> {
+    if (typeof this.prisma.$queryRaw !== 'function') {
+      return null;
+    }
+
+    const hasPtId = Boolean(ptId);
+    const trainerIdParam = ptId ?? '';
+    const includePhotos = !lite;
+    let row: StudentDetailRawRow | undefined;
+
+    try {
+      const rows = await this.prisma.$queryRaw<StudentDetailRawRow[]>`
+        WITH access_check AS (
+          SELECT
+            CASE
+              WHEN ${hasPtId} = false THEN true
+              ELSE EXISTS (
+                SELECT 1
+                FROM "student_profiles" sp
+                WHERE sp."trainerId" = ${trainerIdParam}
+                  AND sp."studentId" = ${studentId}
+                  AND sp."status"::text = 'APPROVED'
+              )
+            END AS "isApprovedPtOwner"
+        )
+        SELECT
+          ac."isApprovedPtOwner",
+          u."id" AS "id",
+          u."fullName" AS "fullName",
+          u."email" AS "email",
+          u."avatarUrl" AS "avatarUrl",
+          u."phone" AS "phone",
+          u."gender"::text AS "gender",
+          u."height" AS "height",
+          u."goal" AS "goal",
+          u."targetWeight" AS "targetWeight",
+          CASE
+            WHEN u."id" IS NULL THEN '[]'::json
+            ELSE (
+              SELECT COALESCE(
+                json_agg(
+                  json_build_object(
+                    'weight', bm."weight",
+                    'height', bm."height",
+                    'bodyFat', bm."bodyFat",
+                    'muscleMass', bm."muscleMass",
+                    'recordedAt', bm."recordedAt"
+                  )
+                  ORDER BY bm."recordedAt" DESC
+                ),
+                '[]'::json
+              )
+              FROM (
+                SELECT "weight", "height", "bodyFat", "muscleMass", "recordedAt"
+                FROM "body_metrics"
+                WHERE "userId" = u."id"
+                ORDER BY "recordedAt" DESC
+                LIMIT 10
+              ) bm
+            )
+          END AS "bodyMetrics",
+          CASE
+            WHEN u."id" IS NULL THEN NULL::double precision
+            ELSE (
+              SELECT "weight"
+              FROM "body_metrics"
+              WHERE "userId" = u."id"
+              ORDER BY "recordedAt" ASC
+              LIMIT 1
+            )
+          END AS "earliestBodyWeight",
+          CASE
+            WHEN u."id" IS NULL THEN '[]'::json
+            ELSE (
+              SELECT COALESCE(
+                json_agg(
+                  json_build_object(
+                    'targetCalo', nt."targetCalo",
+                    'targetProtein', nt."targetProtein",
+                    'targetCarbs', nt."targetCarbs",
+                    'targetFat', nt."targetFat",
+                    'prescribedMealPlan', nt."prescribedMealPlan"
+                  )
+                  ORDER BY nt."effectiveDate" DESC
+                ),
+                '[]'::json
+              )
+              FROM (
+                SELECT "targetCalo", "targetProtein", "targetCarbs", "targetFat", "prescribedMealPlan", "effectiveDate"
+                FROM "nutrition_targets"
+                WHERE "studentId" = u."id"
+                ORDER BY "effectiveDate" DESC
+                LIMIT 5
+              ) nt
+            )
+          END AS "nutritionTargets",
+          CASE
+            WHEN u."id" IS NULL THEN NULL::json
+            ELSE (
+              SELECT json_build_object(
+                'totalSessions', mp."totalSessions",
+                'remainingSessions', mp."remainingSessions"
+              )
+              FROM "member_packages" mp
+              WHERE mp."userId" = u."id"
+                AND mp."isActive" = true
+              ORDER BY mp."startDate" DESC
+              LIMIT 1
+            )
+          END AS "activePackage",
+          CASE
+            WHEN u."id" IS NULL THEN NULL::text
+            ELSE (
+              SELECT ws."id"
+              FROM "workout_schedules" ws
+              WHERE ws."studentId" = u."id"
+              ORDER BY
+                CASE
+                  WHEN EXISTS (
+                    SELECT 1
+                    FROM "schedule_exercises" se
+                    WHERE se."workoutScheduleId" = ws."id"
+                  ) OR ws."note" LIKE '[%'
+                  THEN 0
+                  ELSE 1
+                END,
+                ws."scheduledDate" DESC
+              LIMIT 1
+            )
+          END AS "chosenScheduleId",
+          CASE
+            WHEN u."id" IS NOT NULL AND ${includePhotos} THEN (
+              SELECT json_build_object(
+                'photoUrl', pp."photoUrl",
+                'tag', pp."tag"
+              )
+              FROM "progress_photos" pp
+              WHERE pp."userId" = u."id"
+                AND (pp."tag" = 'BEFORE' OR pp."tag" LIKE 'BEFORE|%')
+              ORDER BY pp."takenAt" DESC
+              LIMIT 1
+            )
+            ELSE NULL::json
+          END AS "beforePhoto",
+          CASE
+            WHEN u."id" IS NOT NULL AND ${includePhotos} THEN (
+              SELECT json_build_object(
+                'photoUrl', pp."photoUrl",
+                'tag', pp."tag"
+              )
+              FROM "progress_photos" pp
+              WHERE pp."userId" = u."id"
+                AND (
+                  pp."tag" = 'AFTER'
+                  OR pp."tag" LIKE 'AFTER|%'
+                  OR pp."tag" = 'FRONT'
+                )
+              ORDER BY pp."takenAt" DESC
+              LIMIT 1
+            )
+            ELSE NULL::json
+          END AS "afterPhoto"
+        FROM access_check ac
+        LEFT JOIN "users" u
+          ON ac."isApprovedPtOwner" = true
+         AND u."id" = ${studentId}
+        LIMIT 1
+      `;
+      row = rows?.[0];
+    } catch (sqlErr) {
+      this.logger.warn(
+        `Student detail SQL fallback triggered for ${studentId}: ${(sqlErr as Error)?.message || sqlErr}`,
+      );
+      return null;
+    }
+
+    if (!row) {
+      return null;
+    }
+
+    if (ptId && !row.isApprovedPtOwner) {
+      throw new ForbiddenException(
+        'Bạn không có quyền truy cập hoặc thao tác trên dữ liệu học viên này',
+      );
+    }
+
+    if (!row.id) {
+      throw new NotFoundException(
+        `Không tìm thấy học viên với ID ${studentId}`,
+      );
+    }
+
+    const latestSchedule: ScheduleWithExercisesRow | undefined =
+      row.chosenScheduleId
+        ? ((await this.prisma.workoutSchedule.findUnique({
+            where: { id: row.chosenScheduleId },
+            select: WORKOUT_DETAIL_SCHEDULE_SELECT,
+          })) ?? undefined)
+        : undefined;
+
+    const normalizedMetrics: NormalizedBodyMetricPoint[] = (
+      row.bodyMetrics ?? []
+    ).map((bm) => ({
+      weight: bm.weight,
+      height: bm.height,
+      bodyFat: bm.bodyFat,
+      muscleMass: bm.muscleMass,
+      recordedAt: parseSqlTimestamp(bm.recordedAt),
+    }));
+
+    return this.buildStudentDetailResponse({
+      student: {
+        id: row.id,
+        fullName: row.fullName ?? '',
+        email: row.email ?? '',
+        avatarUrl: row.avatarUrl,
+        phone: row.phone,
+        gender: row.gender,
+        height: row.height,
+        goal: row.goal,
+        targetWeight: row.targetWeight,
+      },
+      bodyMetrics: normalizedMetrics,
+      earliestBodyWeight: row.earliestBodyWeight,
+      nutritionTargets: row.nutritionTargets ?? [],
+      activePackage: row.activePackage,
+      latestSchedule,
+      beforePhoto: row.beforePhoto,
+      afterPhoto: row.afterPhoto,
+      lite,
+    });
+  }
+
+  private async fetchStudentDetailSequentialFallback(
+    studentId: string,
+    ptId?: string,
+    lite: boolean = false,
+  ): Promise<PTStudentDetail> {
+    if (ptId) {
+      await verifyPtOwnsStudent(this.prisma, ptId, studentId);
+    }
+
+    const student = await this.prisma.user.findUnique({
+      where: { id: studentId },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        avatarUrl: true,
+        phone: true,
+        gender: true,
+        height: true,
+        goal: true,
+        targetWeight: true,
+      },
+    });
 
     if (!student) {
       throw new NotFoundException(
         `Không tìm thấy học viên với ID ${studentId}`,
       );
     }
+
+    const bodyMetrics = await this.prisma.bodyMetric.findMany({
+      where: { userId: studentId },
+      orderBy: { recordedAt: 'desc' },
+      take: 10,
+      select: {
+        weight: true,
+        height: true,
+        bodyFat: true,
+        muscleMass: true,
+        recordedAt: true,
+      },
+    });
+
+    const earliestMetric = await this.prisma.bodyMetric.findFirst({
+      where: { userId: studentId },
+      orderBy: { recordedAt: 'asc' },
+      select: { weight: true },
+    });
+
+    const nutritionTargets = await this.prisma.nutritionTarget.findMany({
+      where: { studentId },
+      orderBy: { effectiveDate: 'desc' },
+      take: 5,
+      select: {
+        targetCalo: true,
+        targetProtein: true,
+        targetCarbs: true,
+        targetFat: true,
+        prescribedMealPlan: true,
+      },
+    });
+
+    const pkg = await this.prisma.memberPackage.findFirst({
+      where: { userId: studentId, isActive: true },
+      orderBy: { startDate: 'desc' },
+      select: {
+        totalSessions: true,
+        remainingSessions: true,
+      },
+    });
+
+    const primarySchedule = await this.prisma.workoutSchedule.findFirst({
+      where: {
+        studentId,
+        OR: [{ exercises: { some: {} } }, { note: { startsWith: '[' } }],
+      },
+      orderBy: { scheduledDate: 'desc' },
+      select: WORKOUT_DETAIL_SCHEDULE_SELECT,
+    });
 
     let latestSchedule: ScheduleWithExercisesRow | undefined =
       primarySchedule ?? undefined;
@@ -196,6 +514,74 @@ export class PtInbodyService {
       }
     }
 
+    const beforePhoto = lite
+      ? null
+      : await this.prisma.progressPhoto.findFirst({
+          where: {
+            userId: studentId,
+            OR: [{ tag: 'BEFORE' }, { tag: { startsWith: 'BEFORE|' } }],
+          },
+          orderBy: { takenAt: 'desc' },
+          select: {
+            photoUrl: true,
+            tag: true,
+          },
+        });
+
+    const afterPhoto = lite
+      ? null
+      : await this.prisma.progressPhoto.findFirst({
+          where: {
+            userId: studentId,
+            OR: [
+              { tag: 'AFTER' },
+              { tag: { startsWith: 'AFTER|' } },
+              { tag: 'FRONT' },
+            ],
+          },
+          orderBy: { takenAt: 'desc' },
+          select: {
+            photoUrl: true,
+            tag: true,
+          },
+        });
+
+    return this.buildStudentDetailResponse({
+      student,
+      bodyMetrics,
+      earliestBodyWeight: earliestMetric?.weight ?? null,
+      nutritionTargets,
+      activePackage: pkg,
+      latestSchedule,
+      beforePhoto,
+      afterPhoto,
+      lite,
+    });
+  }
+
+  private buildStudentDetailResponse(input: {
+    student: StudentBasicProfile;
+    bodyMetrics: NormalizedBodyMetricPoint[];
+    earliestBodyWeight: number | null;
+    nutritionTargets: StudentDetailRawNutritionTarget[];
+    activePackage: StudentDetailRawPackage | null;
+    latestSchedule?: ScheduleWithExercisesRow;
+    beforePhoto: StudentDetailRawPhoto | null;
+    afterPhoto: StudentDetailRawPhoto | null;
+    lite: boolean;
+  }): PTStudentDetail {
+    const {
+      student,
+      bodyMetrics,
+      earliestBodyWeight,
+      nutritionTargets,
+      activePackage: pkg,
+      latestSchedule,
+      beforePhoto,
+      afterPhoto,
+      lite,
+    } = input;
+
     const latestMetric = bodyMetrics?.[0];
     const latestTarget = nutritionTargets?.[0];
     const targetWithPrescribed = nutritionTargets?.find(
@@ -208,10 +594,7 @@ export class PtInbodyService {
     const assignedExercises = this.extractAssignedExercises(latestSchedule);
 
     const initialWeight =
-      earliestMetric?.weight ??
-      student.targetWeight ??
-      latestMetric?.weight ??
-      0;
+      earliestBodyWeight ?? student.targetWeight ?? latestMetric?.weight ?? 0;
 
     let beforeWeight = initialWeight;
     let afterWeight = latestMetric?.weight ?? 0;
@@ -385,38 +768,11 @@ export class PtInbodyService {
     return [];
   }
 
-  async getStudentPhotos(studentId: string, ptId?: string) {
-    if (ptId) {
-      await verifyPtOwnsStudent(this.prisma, ptId, studentId);
-    }
-
-    const [photos, earliestMetric, latestMetric] = await Promise.all([
-      this.prisma.progressPhoto.findMany({
-        where: { userId: studentId },
-        orderBy: { takenAt: 'desc' },
-        select: {
-          id: true,
-          userId: true,
-          photoUrl: true,
-          tag: true,
-          takenAt: true,
-        },
-      }),
-      this.prisma.bodyMetric.findFirst({
-        where: { userId: studentId },
-        orderBy: { recordedAt: 'asc' },
-        select: { weight: true },
-      }),
-      this.prisma.bodyMetric.findFirst({
-        where: { userId: studentId },
-        orderBy: { recordedAt: 'desc' },
-        select: { weight: true },
-      }),
-    ]);
-
-    const earliestWeight = earliestMetric ? earliestMetric.weight : null;
-    const latestWeight = latestMetric ? latestMetric.weight : null;
-
+  private formatStudentPhotos(
+    photos: ProgressPhotoSummaryRow[],
+    earliestWeight: number | null,
+    latestWeight: number | null,
+  ) {
     return photos.map((p) => {
       let cleanTag = p.tag || 'AFTER';
       let weightAtTime: number | null = null;
@@ -444,6 +800,133 @@ export class PtInbodyService {
         weightAtTime,
       };
     });
+  }
+
+  async getStudentPhotos(studentId: string, ptId?: string) {
+    const checkPtAccess = Boolean(ptId);
+    let authorizedByRawQuery = false;
+
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<StudentPhotoRawRow[]>`
+          WITH access_check AS (
+            SELECT
+              CASE
+                WHEN ${checkPtAccess} THEN EXISTS (
+                  SELECT 1
+                  FROM "student_profiles" sp
+                  WHERE sp."trainerId" = ${ptId || ''}
+                    AND sp."studentId" = ${studentId}
+                    AND sp."status"::text = 'APPROVED'
+                )
+                ELSE true
+              END AS "hasAccess"
+          ),
+          metrics AS (
+            SELECT
+              (
+                SELECT "weight"
+                FROM "body_metrics"
+                WHERE "userId" = ${studentId}
+                ORDER BY "recordedAt" ASC
+                LIMIT 1
+              ) AS "earliestWeight",
+              (
+                SELECT "weight"
+                FROM "body_metrics"
+                WHERE "userId" = ${studentId}
+                ORDER BY "recordedAt" DESC
+                LIMIT 1
+              ) AS "latestWeight"
+          )
+          SELECT
+            ac."hasAccess",
+            pp."id",
+            pp."userId",
+            pp."photoUrl",
+            pp."tag",
+            pp."takenAt",
+            m."earliestWeight",
+            m."latestWeight"
+          FROM access_check ac
+          CROSS JOIN metrics m
+          LEFT JOIN "progress_photos" pp ON pp."userId" = ${studentId}
+          ORDER BY pp."takenAt" DESC NULLS LAST
+        `;
+
+        const firstRow = rows[0];
+        if (firstRow) {
+          if (checkPtAccess && !firstRow.hasAccess) {
+            throw new ForbiddenException(
+              'Bạn không có quyền truy cập hoặc thao tác trên dữ liệu học viên này',
+            );
+          }
+          authorizedByRawQuery = true;
+
+          const photos: ProgressPhotoSummaryRow[] = [];
+          for (const row of rows) {
+            if (!row.id || !row.userId || !row.photoUrl || !row.takenAt) {
+              continue;
+            }
+            photos.push({
+              id: row.id,
+              userId: row.userId,
+              photoUrl: row.photoUrl,
+              tag: row.tag,
+              takenAt: parseSqlTimestamp(row.takenAt),
+            });
+          }
+
+          return this.formatStudentPhotos(
+            photos,
+            firstRow.earliestWeight ?? null,
+            firstRow.latestWeight ?? null,
+          );
+        }
+      } catch (err) {
+        if (err instanceof ForbiddenException) {
+          throw err;
+        }
+        this.logger.warn(
+          `getStudentPhotos SQL fallback for student ${studentId}: ${(err as Error)?.message || err}`,
+        );
+      }
+    }
+
+    if (ptId && !authorizedByRawQuery) {
+      await verifyPtOwnsStudent(this.prisma, ptId, studentId);
+    }
+
+    const photos = await this.prisma.progressPhoto.findMany({
+      where: { userId: studentId },
+      orderBy: { takenAt: 'desc' },
+      select: {
+        id: true,
+        userId: true,
+        photoUrl: true,
+        tag: true,
+        takenAt: true,
+      },
+    });
+
+    let earliestWeight: number | null = null;
+    let latestWeight: number | null = null;
+    if (photos.length > 0) {
+      const earliestMetric = await this.prisma.bodyMetric.findFirst({
+        where: { userId: studentId },
+        orderBy: { recordedAt: 'asc' },
+        select: { weight: true },
+      });
+      const latestMetric = await this.prisma.bodyMetric.findFirst({
+        where: { userId: studentId },
+        orderBy: { recordedAt: 'desc' },
+        select: { weight: true },
+      });
+      earliestWeight = earliestMetric ? earliestMetric.weight : null;
+      latestWeight = latestMetric ? latestMetric.weight : null;
+    }
+
+    return this.formatStudentPhotos(photos, earliestWeight, latestWeight);
   }
 
   async addStudentPhoto(

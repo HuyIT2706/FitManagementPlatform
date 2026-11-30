@@ -18,12 +18,12 @@ import {
   User,
   Briefcase,
 } from 'lucide-react';
-import type { PtPendingApprovalProps, UserDataHome } from '../../interface';
+import type { PtPendingApprovalProps } from '../../interface';
 import { performLogout } from '../../utils/logout';
 import { getAvatarUrl } from '../../utils/avatar';
 import apiClient from '../../api/axios';
 import { toast } from '../../utils/toast';
-import { broadcastSync, subscribeSync } from '../../utils/realtimeSync';
+import { broadcastSync } from '../../utils/realtimeSync';
 
 const PtPendingApproval = ({
   currentUser,
@@ -70,26 +70,6 @@ const PtPendingApproval = ({
       router.replace('/pt');
     }
   }, [currentUser, router]);
-
-  useEffect(() => {
-    const unsubscribe = subscribeSync((type) => {
-      if (type === 'PT_APPLICATION_UPDATED') {
-        apiClient
-          .get<UserDataHome>('/users/me')
-          .then((res) => {
-            if (
-              res.data?.isApprovedPt === true ||
-              res.data?.ptApplicationStatus === 'APPROVED'
-            ) {
-              toast.success('Hồ sơ Huấn luyện viên đã được phê duyệt!', 'Chúc mừng!');
-              router.replace('/pt');
-            }
-          })
-          .catch(() => {});
-      }
-    });
-    return () => unsubscribe();
-  }, [router]);
 
   const processImageFile = (
     file: File,

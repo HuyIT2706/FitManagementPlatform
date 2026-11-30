@@ -53,46 +53,67 @@ export class PtScheduleService {
       endDate.setHours(23, 59, 59, 999);
     }
 
-    const schedules = await this.prisma.workoutSchedule.findMany({
-      where: {
-        scheduledDate: {
-          gte: startDate,
-          lte: endDate,
-        },
-        student: {
-          studentProfiles: {
-            some: {
-              trainerId: ptUserId,
-              status: 'APPROVED',
-            },
-          },
-        },
-      },
+    const scheduleSelectBase = {
+      id: true,
+      title: true,
+      note: true,
+      scheduledDate: true,
+      studentId: true,
+      isCompleted: true,
+    } as const;
+
+    const studentPkgSelect = {
+      where: { isActive: true },
+      orderBy: { startDate: 'desc' as const },
+      take: 1,
       select: {
-        id: true,
-        title: true,
-        note: true,
-        scheduledDate: true,
-        studentId: true,
-        isCompleted: true,
-        student: {
-          select: {
-            fullName: true,
-            avatarUrl: !lite,
-            userPackages: {
-              where: { isActive: true },
-              orderBy: { startDate: 'desc' },
-              take: 1,
-              select: {
-                totalSessions: true,
-                remainingSessions: true,
+        totalSessions: true,
+        remainingSessions: true,
+      },
+    };
+
+    const schedules = lite
+      ? await this.prisma.workoutSchedule.findMany({
+          where: {
+            scheduledDate: { gte: startDate, lte: endDate },
+            student: {
+              studentProfiles: {
+                some: { trainerId: ptUserId, status: 'APPROVED' },
               },
             },
           },
-        },
-      },
-      orderBy: { scheduledDate: 'asc' },
-    });
+          select: {
+            ...scheduleSelectBase,
+            student: {
+              select: {
+                fullName: true,
+                userPackages: studentPkgSelect,
+              },
+            },
+          },
+          orderBy: { scheduledDate: 'asc' },
+        })
+      : await this.prisma.workoutSchedule.findMany({
+          where: {
+            scheduledDate: { gte: startDate, lte: endDate },
+            student: {
+              studentProfiles: {
+                some: { trainerId: ptUserId, status: 'APPROVED' },
+              },
+            },
+          },
+          select: {
+            ...scheduleSelectBase,
+            student: {
+              select: {
+                fullName: true,
+                avatarUrl: true,
+                userPackages: studentPkgSelect,
+              },
+            },
+          },
+          orderBy: { scheduledDate: 'asc' },
+        });
 
     return formatScheduleSessionItems(schedules);
   }

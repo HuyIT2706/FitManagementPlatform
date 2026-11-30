@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   UnauthorizedException,
   ForbiddenException,
   ConflictException,
@@ -54,8 +55,60 @@ export class RegisterDto {
   bio?: string;
 }
 
+export interface StudentTrainerRaw {
+  id: string;
+  fullName: string;
+  avatarUrl: string | null;
+  phone: string | null;
+  email: string;
+}
+
+interface StudentProfileRaw {
+  status: string | null;
+  trainer: StudentTrainerRaw | null;
+}
+
+export interface GymPackageSummaryRaw {
+  id: string;
+  title: string;
+  price: number;
+}
+
+interface ActivePackageRaw {
+  id: string;
+  totalSessions: number;
+  remainingSessions: number;
+  startDate: Date | string;
+  endDate: Date | string;
+  isActive: boolean;
+  gymPackage: GymPackageSummaryRaw;
+}
+
+interface StudentPtAndPackageRawRow {
+  studentProfile: StudentProfileRaw | null;
+  activePackage: ActivePackageRaw | null;
+}
+
+export interface AssignedPtResult extends StudentTrainerRaw {
+  status: string | null;
+  isApproved: boolean;
+  isPending: boolean;
+}
+
+export interface ActivePackageResult {
+  id: string;
+  totalSessions: number;
+  remainingSessions: number;
+  startDate: Date;
+  endDate: Date;
+  isActive: boolean;
+  gymPackage: GymPackageSummaryRaw;
+}
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
@@ -76,14 +129,123 @@ export class AuthService {
   }
 
   async updateRefreshTokenHash(userId: string, refreshToken: string) {
-    const hash = await bcrypt.hash(refreshToken, 10);
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { refreshTokenHash: hash },
-    });
+    try {
+      const hash = await bcrypt.hash(refreshToken, 10);
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { refreshTokenHash: hash },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to persist refreshTokenHash for user ${userId}: ${(err as Error)?.message || err}`,
+      );
+    }
   }
 
-  private async getStudentPtAndPackage(userId: string) {
+  private parsePgTimestamp(value: Date | string): Date {
+    if (value instanceof Date) return value;
+    const normalized =
+      value.includes(' ') && !value.includes('T')
+        ? value.replace(' ', 'T')
+        : value;
+    const hasTz = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(normalized);
+    const parsed = new Date(hasTz ? normalized : `${normalized}Z`);
+    return isNaN(parsed.getTime()) ? new Date(value) : parsed;
+  }
+
+  private formatAssignedPt(
+    status: string | null | undefined,
+    trainer: StudentTrainerRaw | null | undefined,
+  ): AssignedPtResult | null {
+    if (!trainer) return null;
+    const ptBindStatus = status || null;
+    return {
+      ...trainer,
+      status: ptBindStatus,
+      isApproved: ptBindStatus === 'APPROVED',
+      isPending: ptBindStatus === 'PENDING',
+    };
+  }
+
+  private async getStudentPtAndPackage(userId: string): Promise<{
+    assignedPt: AssignedPtResult | null;
+    activePackage: ActivePackageResult | null;
+  }> {
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<StudentPtAndPackageRawRow[]>`
+          SELECT
+            (
+              SELECT json_build_object(
+                'status', sp."status"::text,
+                'trainer', json_build_object(
+                  'id', t."id",
+                  'fullName', t."fullName",
+                  'avatarUrl', t."avatarUrl",
+                  'phone', t."phone",
+                  'email', t."email"
+                )
+              )
+              FROM "student_profiles" sp
+              JOIN "users" t ON t."id" = sp."trainerId"
+              WHERE sp."studentId" = ${userId}
+              ORDER BY
+                CASE sp."status"::text
+                  WHEN 'APPROVED' THEN 0
+                  WHEN 'PENDING' THEN 1
+                  ELSE 2
+                END,
+                sp."assignedAt" DESC
+              LIMIT 1
+            ) AS "studentProfile",
+            (
+              SELECT json_build_object(
+                'id', mp."id",
+                'totalSessions', mp."totalSessions",
+                'remainingSessions', mp."remainingSessions",
+                'startDate', mp."startDate",
+                'endDate', mp."endDate",
+                'isActive', mp."isActive",
+                'gymPackage', json_build_object(
+                  'id', gp."id",
+                  'title', gp."title",
+                  'price', gp."price"
+                )
+              )
+              FROM "member_packages" mp
+              JOIN "gym_packages" gp ON gp."id" = mp."packageId"
+              WHERE mp."userId" = ${userId}
+              ORDER BY mp."isActive" DESC, mp."startDate" DESC
+              LIMIT 1
+            ) AS "activePackage"
+        `;
+
+        const row = rows?.[0];
+        if (row) {
+          const assignedPt = this.formatAssignedPt(
+            row.studentProfile?.status,
+            row.studentProfile?.trainer,
+          );
+          const activePackage: ActivePackageResult | null = row.activePackage
+            ? {
+                id: row.activePackage.id,
+                totalSessions: row.activePackage.totalSessions,
+                remainingSessions: row.activePackage.remainingSessions,
+                startDate: this.parsePgTimestamp(row.activePackage.startDate),
+                endDate: this.parsePgTimestamp(row.activePackage.endDate),
+                isActive: row.activePackage.isActive,
+                gymPackage: row.activePackage.gymPackage,
+              }
+            : null;
+          return { assignedPt, activePackage };
+        }
+      } catch (sqlErr) {
+        this.logger.warn(
+          `getStudentPtAndPackage SQL fallback for ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
+
     if (!this.prisma.studentProfile || !this.prisma.memberPackage) {
       return { assignedPt: null, activePackage: null };
     }
@@ -104,35 +266,34 @@ export class AuthService {
       },
     } as const;
 
-    // Parallelize bounded studentProfile lookup and prioritized memberPackage lookup in 1 RTT
-    const [studentProfiles, memberPackages] = await Promise.all([
-      this.prisma.studentProfile.findMany({
-        where: { studentId: userId },
-        take: 5,
-        select: {
-          status: true,
-          assignedAt: true,
-          trainer: {
-            select: {
-              id: true,
-              fullName: true,
-              avatarUrl: true,
-              phone: true,
-              email: true,
-            },
+    // Sequential fallback keeps connection usage <= 1 on constrained pools
+    const studentProfiles = await this.prisma.studentProfile.findMany({
+      where: { studentId: userId },
+      take: 5,
+      select: {
+        status: true,
+        assignedAt: true,
+        trainer: {
+          select: {
+            id: true,
+            fullName: true,
+            avatarUrl: true,
+            phone: true,
+            email: true,
           },
         },
-        orderBy: { assignedAt: 'desc' },
-      }),
-      this.prisma.memberPackage.findMany
-        ? this.prisma.memberPackage.findMany({
-            where: { userId },
-            orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
-            take: 1,
-            select: memberPackageSelect,
-          })
-        : Promise.resolve([]),
-    ]);
+      },
+      orderBy: { assignedAt: 'desc' },
+    });
+
+    const memberPackages = this.prisma.memberPackage.findMany
+      ? await this.prisma.memberPackage.findMany({
+          where: { userId },
+          orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
+          take: 1,
+          select: memberPackageSelect,
+        })
+      : [];
 
     const approvedProfile = studentProfiles.find(
       (sp) => sp.status === 'APPROVED',
@@ -143,16 +304,10 @@ export class AuthService {
     const studentProfile =
       approvedProfile || pendingProfile || studentProfiles[0] || null;
 
-    const ptBindStatus = studentProfile?.status || null;
-    const assignedPt = studentProfile?.trainer
-      ? {
-          ...studentProfile.trainer,
-          status: ptBindStatus,
-          isApproved: ptBindStatus === 'APPROVED',
-          isPending: ptBindStatus === 'PENDING',
-        }
-      : null;
-
+    const assignedPt = this.formatAssignedPt(
+      studentProfile?.status,
+      studentProfile?.trainer,
+    );
     const activePackage = memberPackages[0] ?? null;
 
     return { assignedPt, activePackage };

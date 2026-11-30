@@ -39,6 +39,34 @@ export interface WebPushErrorLike {
   message?: string;
 }
 
+interface NotificationsRawRow {
+  unreadCount: number | bigint;
+  rows: NotificationRecord[] | string | null;
+}
+
+function normalizeNotificationTimestamp(
+  value: string | Date | null | undefined,
+): string {
+  if (!value) {
+    return new Date().toISOString();
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime())
+      ? new Date().toISOString()
+      : value.toISOString();
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return new Date().toISOString();
+  }
+  const hasTimezone = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(trimmed);
+  const iso = trimmed.includes('T') ? trimmed : trimmed.replace(' ', 'T');
+  const parsed = new Date(hasTimezone ? iso : `${iso}Z`);
+  return Number.isNaN(parsed.getTime())
+    ? new Date().toISOString()
+    : parsed.toISOString();
+}
+
 @Injectable()
 export class NotificationsService implements OnModuleInit {
   private readonly logger = new Logger(NotificationsService.name);
@@ -283,38 +311,95 @@ export class NotificationsService implements OnModuleInit {
     return { success: true, notificationId: notifId };
   }
 
+  private formatNotificationRow(
+    row: Omit<NotificationRecord, 'type'> & { type?: string | null },
+  ): NotificationRecord {
+    return {
+      id: row.id,
+      userId: row.userId,
+      title: row.title,
+      message: row.message,
+      type: row.type || 'INFO',
+      isRead: Boolean(row.isRead),
+      linkUrl: row.linkUrl || null,
+      createdAt: normalizeNotificationTimestamp(row.createdAt),
+    };
+  }
+
   async getNotifications(userId: string, limit = 20) {
     if (!userId) {
       return { notifications: [], unreadCount: 0 };
     }
+    const safeLimit = Math.trunc(
+      Math.min(100, Math.max(1, Number(limit) || 20)),
+    );
+
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const resultRows = await this.prisma.$queryRaw<NotificationsRawRow[]>`
+          WITH unread AS (
+            SELECT COUNT(*)::int AS "unreadCount"
+            FROM "notifications"
+            WHERE "user_id" = ${userId} AND "is_read" = false
+          ),
+          recent AS (
+            SELECT
+              "id",
+              "user_id" AS "userId",
+              "title",
+              "message",
+              COALESCE("type", 'INFO') AS "type",
+              "is_read" AS "isRead",
+              "link_url" AS "linkUrl",
+              "created_at" AS "createdAt"
+            FROM "notifications"
+            WHERE "user_id" = ${userId}
+            ORDER BY "created_at" DESC
+            LIMIT ${safeLimit}
+          )
+          SELECT
+            u."unreadCount",
+            COALESCE(
+              (SELECT json_agg(r ORDER BY r."createdAt" DESC) FROM recent r),
+              '[]'::json
+            ) AS "rows"
+          FROM unread u
+        `;
+
+        const aggregated = resultRows?.[0];
+        if (aggregated) {
+          const parsedRows: NotificationRecord[] = Array.isArray(
+            aggregated.rows,
+          )
+            ? aggregated.rows
+            : typeof aggregated.rows === 'string'
+              ? (JSON.parse(aggregated.rows) as NotificationRecord[])
+              : [];
+
+          return {
+            notifications: parsedRows.map((r) => this.formatNotificationRow(r)),
+            unreadCount: Number(aggregated.unreadCount ?? 0),
+          };
+        }
+      } catch (sqlErr) {
+        this.logger.warn(
+          `getNotifications SQL fallback for user ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
+
     try {
-      const [rows, unreadCount] = await Promise.all([
-        this.prisma.notification.findMany({
-          where: { userId },
-          orderBy: { createdAt: 'desc' },
-          take: limit,
-        }),
-        this.prisma.notification.count({
-          where: { userId, isRead: false },
-        }),
-      ]);
+      const rows = await this.prisma.notification.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: safeLimit,
+      });
+      const unreadCount = await this.prisma.notification.count({
+        where: { userId, isRead: false },
+      });
 
       return {
-        notifications: rows.map((r) => ({
-          id: r.id,
-          userId: r.userId,
-          title: r.title,
-          message: r.message,
-          type: r.type || 'INFO',
-          isRead: r.isRead,
-          linkUrl: r.linkUrl || null,
-          createdAt:
-            r.createdAt instanceof Date
-              ? r.createdAt.toISOString()
-              : r.createdAt
-                ? new Date(r.createdAt).toISOString()
-                : new Date().toISOString(),
-        })),
+        notifications: rows.map((r) => this.formatNotificationRow(r)),
         unreadCount,
       };
     } catch (err) {

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { FoodItem, FoodPaginatedResponse } from '@repo/types';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -24,8 +24,14 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
+interface RecentFoodsRawRow {
+  total: number;
+  data: FoodItem[] | null;
+}
+
 @Injectable()
 export class FoodCatalogService {
+  private readonly logger = new Logger(FoodCatalogService.name);
   private readonly searchCache = new Map<
     string,
     CacheEntry<FoodPaginatedResponse>
@@ -93,15 +99,86 @@ export class FoodCatalogService {
     }
 
     if (!trimmed && !activeCatRule) {
-      const [data, total] = await Promise.all([
-        this.prisma.foodLibrary.findMany({
-          select: FOOD_ITEM_SELECT,
-          skip,
-          take: limitNum,
-          orderBy: [{ createdAt: 'desc' }, { name: 'asc' }],
-        }),
-        this.prisma.foodLibrary.count(),
-      ]);
+      if (typeof this.prisma.$queryRaw === 'function') {
+        try {
+          const rows = await this.prisma.$queryRaw<RecentFoodsRawRow[]>(
+            Prisma.sql`
+              WITH total_cte AS (
+                SELECT COUNT(*)::int AS total FROM food_libraries
+              ),
+              paged AS (
+                SELECT
+                  id,
+                  name,
+                  "caloriesPer100g",
+                  "proteinPer100g",
+                  "carbsPer100g",
+                  "fatPer100g",
+                  "fiberPer100g",
+                  category,
+                  "imageUrl",
+                  "createdAt"
+                FROM food_libraries
+                ORDER BY "createdAt" DESC, name ASC
+                LIMIT ${limitNum} OFFSET ${skip}
+              )
+              SELECT
+                t.total,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', p.id,
+                        'name', p.name,
+                        'caloriesPer100g', p."caloriesPer100g",
+                        'proteinPer100g', p."proteinPer100g",
+                        'carbsPer100g', p."carbsPer100g",
+                        'fatPer100g', p."fatPer100g",
+                        'fiberPer100g', p."fiberPer100g",
+                        'category', p.category,
+                        'imageUrl', p."imageUrl"
+                      )
+                      ORDER BY p."createdAt" DESC, p.name ASC
+                    )
+                    FROM paged p
+                  ),
+                  '[]'::json
+                ) AS data
+              FROM total_cte t
+            `,
+          );
+
+          const row = rows?.[0];
+          if (row) {
+            const total = Number(row.total || 0);
+            const data = Array.isArray(row.data) ? row.data : [];
+            const response: FoodPaginatedResponse = {
+              data,
+              total,
+              page: pageNum,
+              limit: limitNum,
+              totalPages: Math.ceil(total / limitNum) || 1,
+            };
+            this.setCachedSearch(cacheKey, response);
+            return response;
+          }
+        } catch (sqlErr) {
+          this.logger.warn(
+            `searchFoods default SQL fallback: ${(sqlErr as Error)?.message || sqlErr}`,
+          );
+        }
+      }
+
+      const data = await this.prisma.foodLibrary.findMany({
+        select: FOOD_ITEM_SELECT,
+        skip,
+        take: limitNum,
+        orderBy: [{ createdAt: 'desc' }, { name: 'asc' }],
+      });
+      const total =
+        skip === 0 && data.length < limitNum
+          ? data.length
+          : await this.prisma.foodLibrary.count();
 
       const response: FoodPaginatedResponse = {
         data,
@@ -146,51 +223,94 @@ export class FoodCatalogService {
 
       const whereClause = Prisma.join(allConditions, ' AND ');
 
-      let orderClause = Prisma.sql`name ASC`;
+      let rankExpr = Prisma.sql`0`;
       if (normalized) {
-        orderClause = Prisma.sql`
+        rankExpr = Prisma.sql`
           CASE
             WHEN name ILIKE ${normalized + '%'} THEN 0
             WHEN name ~* ${'(^|[^a-zA-Z0-9à-ỹ])' + normalized + '([^a-zA-Z0-9à-ỹ]|$)'} THEN 1
             WHEN unaccent(name) ILIKE unaccent(${normalized + '%'}) THEN 2
             WHEN unaccent(name) ILIKE unaccent(${'%' + normalized + '%'}) THEN 3
             ELSE 4
-          END,
-          name ASC
+          END
         `;
       } else if (activeCatRule) {
         const startsConds = activeCatRule.startsWithKeywords.map(
           (k) => Prisma.sql`unaccent(name) ILIKE unaccent(${k + '%'})`,
         );
-        orderClause = Prisma.sql`
+        rankExpr = Prisma.sql`
           CASE
             WHEN ${Prisma.join(startsConds, ' OR ')} THEN 0
             ELSE 1
-          END,
-          name ASC
+          END
         `;
       }
 
-      const [data, totalResult] = await Promise.all([
-        this.prisma.$queryRaw<FoodItem[]>(
-          Prisma.sql`
-            SELECT id, name, "caloriesPer100g", "proteinPer100g", "carbsPer100g", "fatPer100g", "fiberPer100g", "category", "imageUrl"
+      const rows = await this.prisma.$queryRaw<RecentFoodsRawRow[]>(
+        Prisma.sql`
+          WITH filtered AS (
+            SELECT
+              id,
+              name,
+              "caloriesPer100g",
+              "proteinPer100g",
+              "carbsPer100g",
+              "fatPer100g",
+              "fiberPer100g",
+              category,
+              "imageUrl",
+              ${rankExpr} AS _rank
             FROM food_libraries
             WHERE ${whereClause}
-            ORDER BY ${orderClause}
+          ),
+          total_cte AS (
+            SELECT COUNT(*)::int AS total FROM filtered
+          ),
+          paged AS (
+            SELECT
+              id,
+              name,
+              "caloriesPer100g",
+              "proteinPer100g",
+              "carbsPer100g",
+              "fatPer100g",
+              "fiberPer100g",
+              category,
+              "imageUrl",
+              _rank
+            FROM filtered
+            ORDER BY _rank ASC, name ASC
             LIMIT ${limitNum} OFFSET ${skip}
-          `,
-        ),
-        this.prisma.$queryRaw<Array<{ count: number }>>(
-          Prisma.sql`
-            SELECT COUNT(*)::int as count
-            FROM food_libraries
-            WHERE ${whereClause}
-          `,
-        ),
-      ]);
+          )
+          SELECT
+            t.total,
+            COALESCE(
+              (
+                SELECT json_agg(
+                  json_build_object(
+                    'id', p.id,
+                    'name', p.name,
+                    'caloriesPer100g', p."caloriesPer100g",
+                    'proteinPer100g', p."proteinPer100g",
+                    'carbsPer100g', p."carbsPer100g",
+                    'fatPer100g', p."fatPer100g",
+                    'fiberPer100g', p."fiberPer100g",
+                    'category', p.category,
+                    'imageUrl', p."imageUrl"
+                  )
+                  ORDER BY p._rank ASC, p.name ASC
+                )
+                FROM paged p
+              ),
+              '[]'::json
+            ) AS data
+          FROM total_cte t
+        `,
+      );
 
-      const total = Number(totalResult[0]?.count || 0);
+      const aggregated = rows?.[0];
+      const total = Number(aggregated?.total || 0);
+      const data = Array.isArray(aggregated?.data) ? aggregated.data : [];
 
       const response: FoodPaginatedResponse = {
         data,
@@ -232,16 +352,17 @@ export class FoodCatalogService {
         where.AND = andConditions;
       }
 
-      const [data, total] = await Promise.all([
-        this.prisma.foodLibrary.findMany({
-          where,
-          select: FOOD_ITEM_SELECT,
-          skip,
-          take: limitNum,
-          orderBy: { name: 'asc' },
-        }),
-        this.prisma.foodLibrary.count({ where }),
-      ]);
+      const data = await this.prisma.foodLibrary.findMany({
+        where,
+        select: FOOD_ITEM_SELECT,
+        skip,
+        take: limitNum,
+        orderBy: { name: 'asc' },
+      });
+      const total =
+        skip === 0 && data.length < limitNum
+          ? data.length
+          : await this.prisma.foodLibrary.count({ where });
 
       const response: FoodPaginatedResponse = {
         data,
@@ -262,6 +383,81 @@ export class FoodCatalogService {
   ): Promise<FoodPaginatedResponse> {
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.max(1, Number(limit) || 8);
+    const skip = (pageNum - 1) * limitNum;
+
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<RecentFoodsRawRow[]>`
+          WITH recent_foods AS (
+            SELECT
+              mi."foodLibraryId" AS id,
+              MAX(ml."logDate") AS "lastLoggedAt"
+            FROM "meal_logs" ml
+            JOIN "meal_items" mi ON mi."mealLogId" = ml."id"
+            WHERE ml."userId" = ${userId}
+              AND mi."foodLibraryId" IS NOT NULL
+            GROUP BY mi."foodLibraryId"
+          ),
+          paged AS (
+            SELECT
+              fl."id",
+              fl."name",
+              fl."caloriesPer100g",
+              fl."proteinPer100g",
+              fl."carbsPer100g",
+              fl."fatPer100g",
+              fl."fiberPer100g",
+              fl."category",
+              fl."imageUrl",
+              rf."lastLoggedAt"
+            FROM recent_foods rf
+            JOIN "food_libraries" fl ON fl."id" = rf.id
+            ORDER BY rf."lastLoggedAt" DESC, fl."name" ASC
+            LIMIT ${limitNum} OFFSET ${skip}
+          )
+          SELECT
+            (SELECT COUNT(*)::int FROM recent_foods) AS "total",
+            (
+              SELECT COALESCE(
+                json_agg(
+                  json_build_object(
+                    'id', p."id",
+                    'name', p."name",
+                    'caloriesPer100g', p."caloriesPer100g",
+                    'proteinPer100g', p."proteinPer100g",
+                    'carbsPer100g', p."carbsPer100g",
+                    'fatPer100g', p."fatPer100g",
+                    'fiberPer100g', p."fiberPer100g",
+                    'category', p."category",
+                    'imageUrl', p."imageUrl",
+                    'isRecent', true
+                  )
+                  ORDER BY p."lastLoggedAt" DESC, p."name" ASC
+                ),
+                '[]'::json
+              )
+              FROM paged p
+            ) AS "data"
+        `;
+
+        const row = rows?.[0];
+        if (row) {
+          const total = Number(row.total || 0);
+          const data = Array.isArray(row.data) ? row.data : [];
+          return {
+            data,
+            total,
+            page: pageNum,
+            limit: limitNum,
+            totalPages: Math.ceil(total / limitNum) || 1,
+          };
+        }
+      } catch (sqlErr) {
+        this.logger.warn(
+          `getUserRecentFoods SQL fallback for ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
 
     const recentItems = await this.prisma.mealItem.findMany({
       where: {
@@ -291,7 +487,6 @@ export class FoodCatalogService {
 
     const userFoods: FoodItem[] = Array.from(uniqueFoodsMap.values());
     const total = userFoods.length;
-    const skip = (pageNum - 1) * limitNum;
 
     return {
       data: userFoods.slice(skip, skip + limitNum),

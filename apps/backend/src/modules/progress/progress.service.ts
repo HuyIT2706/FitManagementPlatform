@@ -8,19 +8,98 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { CreateProgressPhotoDto, CreateBodyMetricDto } from '@repo/types';
 import { upsertRecentBodyMetric } from '../../common/utils/body-metric.util';
 
+interface ProgressPhotoRow {
+  id: string;
+  userId: string;
+  photoUrl: string;
+  tag: string | null;
+  takenAt: Date;
+}
+
+interface ProgressPhotoRawRow {
+  id: string;
+  userId: string;
+  photoUrl: string;
+  tag: string | null;
+  takenAt: Date | string;
+  earliestWeight: number | null;
+  latestWeight: number | null;
+}
+
 @Injectable()
 export class ProgressService {
   private readonly logger = new Logger(ProgressService.name);
   constructor(private readonly prisma: PrismaService) {}
 
-  async getPhotos(userId: string) {
+  async getPhotos(userId: string, limit: number = 60) {
     if (!userId || typeof userId !== 'string') return [];
+    const safeLimit = Math.trunc(
+      Math.min(60, Math.max(1, Number(limit) || 60)),
+    );
+
     try {
-      const [photos, earliestMetric, latestMetric] = await Promise.all([
-        this.prisma.progressPhoto.findMany({
+      let photos: ProgressPhotoRow[] = [];
+      let earliestWeight: number | null = null;
+      let latestWeight: number | null = null;
+      let fetched = false;
+
+      if (typeof this.prisma.$queryRaw === 'function') {
+        try {
+          const rows = await this.prisma.$queryRaw<ProgressPhotoRawRow[]>`
+            WITH metrics AS (
+              SELECT
+                (
+                  SELECT "weight"
+                  FROM "body_metrics"
+                  WHERE "userId" = ${userId}
+                  ORDER BY "recordedAt" ASC
+                  LIMIT 1
+                ) AS "earliestWeight",
+                (
+                  SELECT "weight"
+                  FROM "body_metrics"
+                  WHERE "userId" = ${userId}
+                  ORDER BY "recordedAt" DESC
+                  LIMIT 1
+                ) AS "latestWeight"
+            )
+            SELECT
+              pp."id",
+              pp."userId",
+              pp."photoUrl",
+              pp."tag",
+              pp."takenAt",
+              m."earliestWeight",
+              m."latestWeight"
+            FROM "progress_photos" pp
+            CROSS JOIN metrics m
+            WHERE pp."userId" = ${userId}
+            ORDER BY pp."takenAt" DESC
+            LIMIT ${safeLimit}
+          `;
+          earliestWeight = rows[0]?.earliestWeight ?? null;
+          latestWeight = rows[0]?.latestWeight ?? null;
+          photos = rows.map((row) => ({
+            id: row.id,
+            userId: row.userId,
+            photoUrl: row.photoUrl,
+            tag: row.tag,
+            takenAt:
+              row.takenAt instanceof Date ? row.takenAt : new Date(row.takenAt),
+          }));
+          fetched = true;
+        } catch (sqlErr) {
+          this.logger.warn(
+            `Progress photos SQL fallback for ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
+          );
+        }
+      }
+
+      if (!fetched) {
+        photos = await this.prisma.progressPhoto.findMany({
           where: { userId },
           orderBy: { takenAt: 'desc' },
-          take: 60,
+          take: safeLimit,
           select: {
             id: true,
             userId: true,
@@ -28,49 +107,25 @@ export class ProgressService {
             tag: true,
             takenAt: true,
           },
-        }),
-        this.prisma.bodyMetric.findFirst({
-          where: { userId },
-          orderBy: { recordedAt: 'asc' },
-          select: { weight: true },
-        }),
-        this.prisma.bodyMetric.findFirst({
-          where: { userId },
-          orderBy: { recordedAt: 'desc' },
-          select: { weight: true },
-        }),
-      ]);
+        });
 
-      const earliestWeight = earliestMetric ? earliestMetric.weight : null;
-      const latestWeight = latestMetric ? latestMetric.weight : null;
-
-      return photos.map((p) => {
-        let cleanTag = p.tag || 'AFTER';
-        let weightAtTime: number | null = null;
-
-        if (cleanTag.includes('|')) {
-          const parts = cleanTag.split('|');
-          cleanTag = parts[0];
-          const parsed = parseFloat(parts[1]);
-          if (!isNaN(parsed)) {
-            weightAtTime = parsed;
-          }
+        if (photos.length > 0) {
+          const earliestMetric = await this.prisma.bodyMetric.findFirst({
+            where: { userId },
+            orderBy: { recordedAt: 'asc' },
+            select: { weight: true },
+          });
+          const latestMetric = await this.prisma.bodyMetric.findFirst({
+            where: { userId },
+            orderBy: { recordedAt: 'desc' },
+            select: { weight: true },
+          });
+          earliestWeight = earliestMetric ? earliestMetric.weight : null;
+          latestWeight = latestMetric ? latestMetric.weight : null;
         }
+      }
 
-        if (weightAtTime === null) {
-          if (cleanTag === 'BEFORE') {
-            weightAtTime = earliestWeight;
-          } else if (cleanTag === 'AFTER') {
-            weightAtTime = latestWeight;
-          }
-        }
-
-        return {
-          ...p,
-          tag: cleanTag,
-          weightAtTime,
-        };
-      });
+      return this.mapProgressPhotos(photos, earliestWeight, latestWeight);
     } catch (err) {
       this.logger.error(
         `Failed to fetch progress photos for user ${userId}:`,
@@ -78,6 +133,40 @@ export class ProgressService {
       );
       return [];
     }
+  }
+
+  private mapProgressPhotos(
+    photos: ProgressPhotoRow[],
+    earliestWeight: number | null,
+    latestWeight: number | null,
+  ) {
+    return photos.map((p) => {
+      let cleanTag = p.tag || 'AFTER';
+      let weightAtTime: number | null = null;
+
+      if (cleanTag.includes('|')) {
+        const parts = cleanTag.split('|');
+        cleanTag = parts[0];
+        const parsed = parseFloat(parts[1]);
+        if (!isNaN(parsed)) {
+          weightAtTime = parsed;
+        }
+      }
+
+      if (weightAtTime === null) {
+        if (cleanTag === 'BEFORE') {
+          weightAtTime = earliestWeight;
+        } else if (cleanTag === 'AFTER') {
+          weightAtTime = latestWeight;
+        }
+      }
+
+      return {
+        ...p,
+        tag: cleanTag,
+        weightAtTime,
+      };
+    });
   }
 
   async addPhoto(userId: string, dto: CreateProgressPhotoDto) {
@@ -128,10 +217,14 @@ export class ProgressService {
     });
   }
 
-  async getMetrics(userId: string) {
+  async getMetrics(userId: string, limit: number = 120) {
+    const safeLimit = Math.trunc(
+      Math.min(365, Math.max(1, Number(limit) || 120)),
+    );
     return this.prisma.bodyMetric.findMany({
       where: { userId },
       orderBy: { recordedAt: 'desc' },
+      take: safeLimit,
       select: {
         id: true,
         weight: true,

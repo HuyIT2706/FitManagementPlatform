@@ -34,8 +34,12 @@ export class AdminController {
   }
   // 2. PT APPLICATIONS
   @Get('pt-applications')
-  async getPtApplications(@Query('status') status?: string) {
-    return this.adminService.getPtApplications(status);
+  async getPtApplications(
+    @Query('status') status?: string,
+    @Query('lite') lite?: string,
+  ) {
+    const isLite = lite === '1' || lite === 'true';
+    return this.adminService.getPtApplications(status, isLite);
   }
 
   @Post('pt-applications/:id/approve')

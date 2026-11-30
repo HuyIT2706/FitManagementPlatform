@@ -11,6 +11,8 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { LogActivityDto } from '../dto/log-activity.dto';
 import { LogMealDto } from '../dto/log-meal.dto';
 
+type MealItemRow = Prisma.MealItemGetPayload<Record<string, never>>;
+
 type MealLogWithItems = Prisma.MealLogGetPayload<{
   include: { items: true };
 }>;
@@ -30,6 +32,39 @@ type UserWithTargets = Prisma.UserGetPayload<{
     };
   };
 }>;
+
+export interface StreakDataResult {
+  currentStreak: number;
+  totalLoggedDays: number;
+  loggedDates: string[];
+}
+
+interface DailyMealLogRawRow {
+  id: string;
+  userId: string;
+  logDate: Date | string;
+  mealName: string;
+  totalCalories: number;
+  totalProtein: number;
+  totalCarbs: number;
+  totalFat: number;
+  items: MealItemRow[] | null;
+}
+
+interface DailyNutritionTargetRawRow {
+  targetCalo: number;
+  targetProtein: number;
+  targetCarbs: number;
+  targetFat: number;
+}
+
+interface DailyNutritionRawRow {
+  mealFrequency: number | null;
+  nutritionTarget: DailyNutritionTargetRawRow | null;
+  meals: DailyMealLogRawRow[] | null;
+  hasActivityLogsTable: boolean;
+  streakLogDates: Array<Date | string> | null;
+}
 
 export interface MealSummaryEntry {
   mealName: string;
@@ -263,81 +298,216 @@ export class MealLogService {
       let meals: MealLogWithItems[] = [];
       let user: UserWithTargets | null = null;
       let activities: ActivityLog[] = [];
-      let streak = {
+      const cachedStreak = this.getCachedStreak(userId);
+      let streak: StreakDataResult = cachedStreak ?? {
         currentStreak: 0,
         totalLoggedDays: 0,
-        loggedDates: [] as string[],
+        loggedDates: [],
       };
+      const needStreak = cachedStreak === null;
 
-      try {
-        // Note: mealLog.findMany must be initiated before getStreakData so sequential unit-test mocks align
-        const mealsPromise = this.prisma.mealLog.findMany({
-          where: {
-            userId,
-            logDate: {
-              gte: startOfDay,
-              lte: endOfDay,
-            },
-          },
-          include: {
-            items: true,
-          },
-        });
-        const userPromise = this.prisma.user.findUnique({
-          where: { id: userId },
-          select: {
-            mealFrequency: true,
-            nutritionTargets: {
-              orderBy: { effectiveDate: 'desc' },
-              take: 1,
-              select: {
-                targetCalo: true,
-                targetProtein: true,
-                targetCarbs: true,
-                targetFat: true,
-              },
-            },
-          },
-        });
-        const streakPromise = this.getStreakData(userId);
-        const activitiesPromise = this.prisma.activityLog?.findMany
-          ? this.prisma.activityLog.findMany({
-              where: {
-                userId,
-                logDate: {
-                  gte: startOfDay,
-                  lte: endOfDay,
-                },
-              },
-              orderBy: { createdAt: 'desc' },
-            })
-          : Promise.resolve([] as ActivityLog[]);
+      let fetched = false;
+      if (typeof this.prisma.$queryRaw === 'function') {
+        try {
+          const ninetyDaysAgo = this.getNinetyDaysAgoStart();
+          const rows = await this.prisma.$queryRaw<DailyNutritionRawRow[]>`
+            SELECT
+              (
+                SELECT u."mealFrequency"
+                FROM "users" u
+                WHERE u."id" = ${userId}
+                LIMIT 1
+              ) AS "mealFrequency",
+              (
+                SELECT json_build_object(
+                  'targetCalo', nt."targetCalo",
+                  'targetProtein', nt."targetProtein",
+                  'targetCarbs', nt."targetCarbs",
+                  'targetFat', nt."targetFat"
+                )
+                FROM "nutrition_targets" nt
+                WHERE nt."studentId" = ${userId}
+                ORDER BY nt."effectiveDate" DESC
+                LIMIT 1
+              ) AS "nutritionTarget",
+              (
+                SELECT COALESCE(
+                  json_agg(
+                    json_build_object(
+                      'id', m."id",
+                      'userId', m."userId",
+                      'logDate', m."logDate",
+                      'mealName', m."mealName",
+                      'totalCalories', m."totalCalories",
+                      'totalProtein', m."totalProtein",
+                      'totalCarbs', m."totalCarbs",
+                      'totalFat', m."totalFat",
+                      'items', COALESCE(
+                        (
+                          SELECT json_agg(
+                            json_build_object(
+                              'id', mi."id",
+                              'mealLogId', mi."mealLogId",
+                              'foodLibraryId', mi."foodLibraryId",
+                              'foodName', mi."foodName",
+                              'weightInGram', mi."weightInGram",
+                              'calories', mi."calories",
+                              'protein', mi."protein",
+                              'carbs', mi."carbs",
+                              'fat', mi."fat"
+                            )
+                          )
+                          FROM "meal_items" mi
+                          WHERE mi."mealLogId" = m."id"
+                        ),
+                        '[]'::json
+                      )
+                    )
+                    ORDER BY m."logDate" ASC
+                  ),
+                  '[]'::json
+                )
+                FROM "meal_logs" m
+                WHERE m."userId" = ${userId}
+                  AND m."logDate" >= ${startOfDay}
+                  AND m."logDate" <= ${endOfDay}
+              ) AS "meals",
+              (
+                to_regclass('public.activity_logs') IS NOT NULL
+              ) AS "hasActivityLogsTable",
+              CASE
+                WHEN ${needStreak}::boolean THEN (
+                  SELECT COALESCE(
+                    json_agg(sl."logDate" ORDER BY sl."logDate" DESC),
+                    '[]'::json
+                  )
+                  FROM (
+                    SELECT ml."logDate"
+                    FROM "meal_logs" ml
+                    WHERE ml."userId" = ${userId}
+                      AND ml."totalCalories" > 0
+                      AND ml."logDate" >= ${ninetyDaysAgo}
+                    ORDER BY ml."logDate" DESC
+                    LIMIT 500
+                  ) sl
+                )
+                ELSE NULL
+              END AS "streakLogDates"
+          `;
+          const row = rows?.[0];
+          if (row) {
+            meals = (row.meals ?? []).map((m) => ({
+              id: m.id,
+              userId: m.userId,
+              logDate: this.parsePgTimestamp(m.logDate),
+              mealName: m.mealName,
+              totalCalories: m.totalCalories,
+              totalProtein: m.totalProtein,
+              totalCarbs: m.totalCarbs,
+              totalFat: m.totalFat,
+              items: Array.isArray(m.items) ? m.items : [],
+            }));
+            user = {
+              mealFrequency: row.mealFrequency ?? null,
+              nutritionTargets: row.nutritionTarget
+                ? [row.nutritionTarget]
+                : [],
+            };
+            if (needStreak) {
+              const computed = this.computeStreakFromLogDates(
+                row.streakLogDates ?? [],
+              );
+              streak = this.setCachedStreak(userId, computed);
+            }
+            fetched = true;
 
-        const results = await Promise.allSettled([
-          mealsPromise,
-          userPromise,
-          streakPromise,
-          activitiesPromise,
-        ]);
-
-        if (results[0].status === 'fulfilled' && results[0].value) {
-          meals = results[0].value;
-        }
-        if (results[1].status === 'fulfilled' && results[1].value) {
-          user = results[1].value;
-        }
-        if (results[2].status === 'fulfilled' && results[2].value) {
-          streak = results[2].value;
-        }
-        if (results[3].status === 'fulfilled' && results[3].value) {
-          activities = results[3].value;
-        } else if (results[3].status === 'rejected') {
+            if (row.hasActivityLogsTable && this.prisma.activityLog?.findMany) {
+              try {
+                activities = await this.prisma.activityLog.findMany({
+                  where: {
+                    userId,
+                    logDate: {
+                      gte: startOfDay,
+                      lte: endOfDay,
+                    },
+                  },
+                  orderBy: { createdAt: 'desc' },
+                });
+              } catch (actErr) {
+                if (!this.isMissingActivityTableError(actErr)) {
+                  this.logger.warn(
+                    `ActivityLog query skipped in getDailyNutrition: ${(actErr as Error)?.message || actErr}`,
+                  );
+                }
+              }
+            }
+          }
+        } catch (sqlErr) {
           this.logger.warn(
-            `ActivityLog query skipped in getDailyNutrition: ${(results[3].reason as Error)?.message || results[3].reason}`,
+            `Daily nutrition SQL fallback for ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
           );
         }
-      } catch (dbErr) {
-        this.logger.error('Database query failed in getDailyNutrition:', dbErr);
+      }
+
+      if (!fetched) {
+        try {
+          // Sequential fallback keeps connection usage <= 1 on constrained pools
+          // Note: mealLog.findMany must run before getStreakData so sequential unit-test mocks align
+          meals = await this.prisma.mealLog.findMany({
+            where: {
+              userId,
+              logDate: {
+                gte: startOfDay,
+                lte: endOfDay,
+              },
+            },
+            include: {
+              items: true,
+            },
+          });
+          user = await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: {
+              mealFrequency: true,
+              nutritionTargets: {
+                orderBy: { effectiveDate: 'desc' },
+                take: 1,
+                select: {
+                  targetCalo: true,
+                  targetProtein: true,
+                  targetCarbs: true,
+                  targetFat: true,
+                },
+              },
+            },
+          });
+          if (needStreak) {
+            streak = await this.getStreakData(userId);
+          }
+          if (this.prisma.activityLog?.findMany) {
+            try {
+              activities = await this.prisma.activityLog.findMany({
+                where: {
+                  userId,
+                  logDate: {
+                    gte: startOfDay,
+                    lte: endOfDay,
+                  },
+                },
+                orderBy: { createdAt: 'desc' },
+              });
+            } catch (actErr) {
+              this.logger.warn(
+                `ActivityLog query skipped in getDailyNutrition: ${(actErr as Error)?.message || actErr}`,
+              );
+            }
+          }
+        } catch (dbErr) {
+          this.logger.error(
+            'Database query failed in getDailyNutrition:',
+            dbErr,
+          );
+        }
       }
 
       const {
@@ -508,7 +678,29 @@ export class MealLogService {
     };
   }
 
-  async getStreakData(userId: string) {
+  /**
+   * Normalizes PostgreSQL JSON-serialized timestamps (which omit TZ for `timestamp without time zone`)
+   * back to UTC `Date` instances matching Prisma's DateTime hydration.
+   */
+  private parsePgTimestamp(value: Date | string): Date {
+    if (value instanceof Date) return value;
+    const normalized =
+      value.includes(' ') && !value.includes('T')
+        ? value.replace(' ', 'T')
+        : value;
+    const hasTz = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(normalized);
+    const parsed = new Date(hasTz ? normalized : `${normalized}Z`);
+    return isNaN(parsed.getTime()) ? new Date(value) : parsed;
+  }
+
+  private getNinetyDaysAgoStart(): Date {
+    const ninetyDaysAgo = new Date();
+    ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+    ninetyDaysAgo.setHours(0, 0, 0, 0);
+    return ninetyDaysAgo;
+  }
+
+  private getCachedStreak(userId: string): StreakDataResult | null {
     const nowMs = Date.now();
     const cached = this.streakCache.get(userId);
     if (cached && cached.expiresAt > nowMs) {
@@ -521,12 +713,88 @@ export class MealLogService {
     if (cached) {
       this.streakCache.delete(userId);
     }
+    return null;
+  }
+
+  private setCachedStreak(
+    userId: string,
+    result: StreakDataResult,
+  ): StreakDataResult {
+    if (this.streakCache.size >= MealLogService.STREAK_CACHE_MAX_SIZE) {
+      for (const oldestKey of this.streakCache.keys()) {
+        this.streakCache.delete(oldestKey);
+        break;
+      }
+    }
+    this.streakCache.set(userId, {
+      expiresAt: Date.now() + MealLogService.STREAK_CACHE_TTL_MS,
+      value: result,
+    });
+    return {
+      currentStreak: result.currentStreak,
+      totalLoggedDays: result.totalLoggedDays,
+      loggedDates: [...result.loggedDates],
+    };
+  }
+
+  private computeStreakFromLogDates(
+    logDates: Array<Date | string | null | undefined>,
+  ): StreakDataResult {
+    const loggedDatesSet = new Set<string>();
+    for (const rawDate of logDates) {
+      if (!rawDate) continue;
+      const d =
+        rawDate instanceof Date ? rawDate : this.parsePgTimestamp(rawDate);
+      if (isNaN(d.getTime())) continue;
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      loggedDatesSet.add(`${yyyy}-${mm}-${dd}`);
+    }
+
+    const loggedDates = Array.from(loggedDatesSet);
+    const totalLoggedDays = loggedDates.length;
+
+    let currentStreak = 0;
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    const checkDate = new Date(now);
+    if (!loggedDatesSet.has(todayStr)) {
+      checkDate.setDate(checkDate.getDate() - 1);
+    }
+
+    let maxDays = 100;
+    while (maxDays-- > 0) {
+      const yyyy = checkDate.getFullYear();
+      const mm = String(checkDate.getMonth() + 1).padStart(2, '0');
+      const dd = String(checkDate.getDate()).padStart(2, '0');
+      const dateKey = `${yyyy}-${mm}-${dd}`;
+
+      if (loggedDatesSet.has(dateKey)) {
+        currentStreak++;
+        checkDate.setDate(checkDate.getDate() - 1);
+      } else {
+        break;
+      }
+    }
+
+    return {
+      currentStreak,
+      totalLoggedDays,
+      loggedDates,
+    };
+  }
+
+  async getStreakData(userId: string) {
+    const cached = this.getCachedStreak(userId);
+    if (cached) {
+      return cached;
+    }
 
     try {
       // Limit query to 90 days to leverage index @@index([userId, logDate])
-      const ninetyDaysAgo = new Date();
-      ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-      ninetyDaysAgo.setHours(0, 0, 0, 0);
+      const ninetyDaysAgo = this.getNinetyDaysAgoStart();
 
       const mealLogs = await this.prisma.mealLog.findMany({
         where: {
@@ -543,66 +811,10 @@ export class MealLogService {
         take: 500,
       });
 
-      const loggedDatesSet = new Set<string>();
-      for (const log of mealLogs) {
-        if (!log?.logDate) continue;
-        const d =
-          log.logDate instanceof Date ? log.logDate : new Date(log.logDate);
-        if (isNaN(d.getTime())) continue;
-        const yyyy = d.getFullYear();
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        const dd = String(d.getDate()).padStart(2, '0');
-        loggedDatesSet.add(`${yyyy}-${mm}-${dd}`);
-      }
-
-      const loggedDates = Array.from(loggedDatesSet);
-      const totalLoggedDays = loggedDates.length;
-
-      let currentStreak = 0;
-      const now = new Date();
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-
-      const checkDate = new Date(now);
-      if (!loggedDatesSet.has(todayStr)) {
-        checkDate.setDate(checkDate.getDate() - 1);
-      }
-
-      let maxDays = 100;
-      while (maxDays-- > 0) {
-        const yyyy = checkDate.getFullYear();
-        const mm = String(checkDate.getMonth() + 1).padStart(2, '0');
-        const dd = String(checkDate.getDate()).padStart(2, '0');
-        const dateKey = `${yyyy}-${mm}-${dd}`;
-
-        if (loggedDatesSet.has(dateKey)) {
-          currentStreak++;
-          checkDate.setDate(checkDate.getDate() - 1);
-        } else {
-          break;
-        }
-      }
-
-      const result = {
-        currentStreak,
-        totalLoggedDays,
-        loggedDates,
-      };
-      if (this.streakCache.size >= MealLogService.STREAK_CACHE_MAX_SIZE) {
-        for (const oldestKey of this.streakCache.keys()) {
-          this.streakCache.delete(oldestKey);
-          break;
-        }
-      }
-      this.streakCache.set(userId, {
-        expiresAt: nowMs + MealLogService.STREAK_CACHE_TTL_MS,
-        value: result,
-      });
-
-      return {
-        currentStreak: result.currentStreak,
-        totalLoggedDays: result.totalLoggedDays,
-        loggedDates: [...result.loggedDates],
-      };
+      const result = this.computeStreakFromLogDates(
+        mealLogs.map((log) => log?.logDate),
+      );
+      return this.setCachedStreak(userId, result);
     } catch (err) {
       this.logger.error(
         `getStreakData unexpected error for user ${userId}:`,

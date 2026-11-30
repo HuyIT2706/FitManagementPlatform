@@ -17,14 +17,17 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import {
   DEFAULT_AVATAR_URL,
   DEFAULT_MEAL_IMAGE_URL,
+  PendingProfileRow,
+  ScheduleWithStudentRow,
   UpdatePtProfileInput,
   buildPtCode,
   ensureDefaultGymPackage,
   formatScheduleSessionItems,
   getVietnamDayWindow,
   mapPendingStudentRequest,
+  normalizeJsonDate,
+  parseJsonArray,
   removeVietnameseTones,
-  ScheduleWithStudentRow,
   verifyPtOwnsStudent,
 } from '../utils/pt.helper';
 
@@ -58,6 +61,116 @@ interface DashboardApprovedProfileRow {
   } | null;
 }
 
+interface DashboardApprovedProfileRawRow {
+  id: string;
+  studentId: string;
+  student: {
+    id: string;
+    fullName: string;
+    avatarUrl: string | null;
+    userPackages?: Array<{
+      totalSessions: number;
+      remainingSessions: number;
+    }>;
+    mealLogs?: Array<{
+      id: string;
+      mealName: string;
+      logDate: Date | string;
+      totalCalories: number;
+      totalProtein: number;
+      totalCarbs: number;
+      totalFat: number;
+      reviews?: Array<{ id: string; ptId: string; comment: string }>;
+      items?: Array<{
+        id: string;
+        foodName: string;
+        weightInGram: number;
+        calories: number;
+      }>;
+    }> | null;
+  } | null;
+}
+
+interface DashboardPendingProfileRawRow {
+  id: string;
+  studentId: string;
+  assignedAt: Date | string | null;
+  status: string | null;
+  student: {
+    fullName: string | null;
+    email: string | null;
+    phone: string | null;
+    avatarUrl: string | null;
+  } | null;
+}
+
+interface DashboardScheduleRawRow {
+  id: string;
+  title: string;
+  note: string | null;
+  scheduledDate: Date | string;
+  studentId: string;
+  isCompleted: boolean;
+}
+
+interface DashboardScheduleRow {
+  id: string;
+  title: string;
+  note: string | null;
+  scheduledDate: Date;
+  studentId: string;
+  isCompleted: boolean;
+}
+
+interface DashboardAggregatedRawRow {
+  coachFullName: string | null;
+  coachAvatar: string | null;
+  approvedProfiles: unknown;
+  pendingProfiles: unknown;
+  rawTodaySchedules: unknown;
+}
+
+interface DashboardSnapshot {
+  ptUser: {
+    fullName: string;
+    avatarUrl?: string | null;
+  } | null;
+  approvedProfiles: DashboardApprovedProfileRow[];
+  pendingProfiles: PendingProfileRow[];
+  rawTodaySchedules: DashboardScheduleRow[];
+}
+
+interface ReconcileActivePackageRow {
+  id: string;
+  userId: string;
+  remainingSessions: number;
+  totalSessions: number;
+}
+
+interface PendingStudentRequestRawRow {
+  id: string;
+  studentId: string;
+  assignedAt: Date | string | null;
+  status: string;
+  studentFullName: string | null;
+  studentEmail: string | null;
+  studentPhone: string | null;
+  studentAvatarUrl: string | null;
+}
+
+interface PtProfileRawRow {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
+  experienceYears: number | null;
+  specialties: string[] | null;
+  certificateUrl: string | null;
+  totalStudents: number | null;
+}
+
 @Injectable()
 export class PtRosterService {
   private readonly logger = new Logger(PtRosterService.name);
@@ -79,128 +192,16 @@ export class PtRosterService {
       const { startOfDay: startOfToday, endOfDay: endOfToday } =
         getVietnamDayWindow();
 
-      const approvedStudentBaseSelect = {
-        id: true,
-        fullName: true,
-        avatarUrl: true,
-        userPackages: {
-          where: { isActive: true },
-          orderBy: { startDate: 'desc' as const },
-          take: 1,
-          select: {
-            totalSessions: true,
-            remainingSessions: true,
-          },
-        },
-      };
-
-      const approvedProfilesPromise: Promise<DashboardApprovedProfileRow[]> =
-        lite
-          ? this.prisma.studentProfile.findMany({
-              where: { trainerId: ptUserId, status: 'APPROVED' },
-              select: {
-                id: true,
-                studentId: true,
-                student: { select: approvedStudentBaseSelect },
-              },
-            })
-          : this.prisma.studentProfile.findMany({
-              where: { trainerId: ptUserId, status: 'APPROVED' },
-              select: {
-                id: true,
-                studentId: true,
-                student: {
-                  select: {
-                    ...approvedStudentBaseSelect,
-                    mealLogs: {
-                      take: 5,
-                      orderBy: { logDate: 'desc' },
-                      select: {
-                        id: true,
-                        mealName: true,
-                        logDate: true,
-                        totalCalories: true,
-                        totalProtein: true,
-                        totalCarbs: true,
-                        totalFat: true,
-                        reviews: {
-                          select: { id: true, ptId: true, comment: true },
-                        },
-                        items: {
-                          select: {
-                            id: true,
-                            foodName: true,
-                            weightInGram: true,
-                            calories: true,
-                          },
-                        },
-                      },
-                    },
-                  },
-                },
-              },
-            });
-
-      const [ptUser, approvedProfiles, pendingProfiles, rawTodaySchedules] =
-        await Promise.all([
-          this.prisma.user.findUnique({
-            where: { id: ptUserId },
-            select: { fullName: true, avatarUrl: !lite },
-          }),
-          approvedProfilesPromise,
-          this.prisma.studentProfile.findMany({
-            where: {
-              trainerId: ptUserId,
-              status: 'PENDING',
-            },
-            select: {
-              id: true,
-              studentId: true,
-              assignedAt: true,
-              status: true,
-              student: {
-                select: {
-                  fullName: true,
-                  email: true,
-                  phone: true,
-                  avatarUrl: true,
-                },
-              },
-            },
-            orderBy: { assignedAt: 'desc' },
-          }),
-          this.prisma.workoutSchedule.findMany({
-            where: {
-              scheduledDate: {
-                gte: startOfToday,
-                lte: endOfToday,
-              },
-              student: {
-                studentProfiles: {
-                  some: {
-                    trainerId: ptUserId,
-                    status: 'APPROVED',
-                  },
-                },
-              },
-            },
-            select: {
-              id: true,
-              title: true,
-              note: true,
-              scheduledDate: true,
-              studentId: true,
-              isCompleted: true,
-            },
-            orderBy: { scheduledDate: 'asc' },
-          }),
-        ]);
+      const { ptUser, approvedProfiles, pendingProfiles, rawTodaySchedules } =
+        await this.fetchDashboardSnapshot(
+          ptUserId,
+          startOfToday,
+          endOfToday,
+          lite,
+        );
 
       const coachName = ptUser ? `Coach ${ptUser.fullName}` : 'Coach PT';
-      const coachAvatar = lite
-        ? undefined
-        : (ptUser as { avatarUrl?: string | null } | null)?.avatarUrl ||
-          undefined;
+      const coachAvatar = lite ? undefined : ptUser?.avatarUrl || undefined;
 
       const validApprovedProfiles = (approvedProfiles || []).filter((sp) =>
         Boolean(sp && sp.student),
@@ -313,6 +314,420 @@ export class PtRosterService {
     }
   }
 
+  private async fetchDashboardSnapshot(
+    ptUserId: string,
+    startOfToday: Date,
+    endOfToday: Date,
+    lite: boolean,
+  ): Promise<DashboardSnapshot> {
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const includeFullData = !lite;
+        const rows = await this.prisma.$queryRaw<DashboardAggregatedRawRow[]>`
+          SELECT
+            u."fullName" AS "coachFullName",
+            CASE WHEN ${includeFullData} THEN u."avatarUrl" ELSE NULL END AS "coachAvatar",
+            (
+              SELECT COALESCE(json_agg(ap_row.item), '[]'::json)
+              FROM (
+                SELECT json_build_object(
+                  'id', sp."id",
+                  'studentId', sp."studentId",
+                  'student', json_build_object(
+                    'id', st."id",
+                    'fullName', st."fullName",
+                    'avatarUrl', st."avatarUrl",
+                    'userPackages', (
+                      SELECT COALESCE(
+                        json_agg(mp_row.item ORDER BY mp_row."startDate" DESC),
+                        '[]'::json
+                      )
+                      FROM (
+                        SELECT
+                          mp."startDate",
+                          json_build_object(
+                            'totalSessions', mp."totalSessions",
+                            'remainingSessions', mp."remainingSessions"
+                          ) AS item
+                        FROM "member_packages" mp
+                        WHERE mp."userId" = st."id"
+                          AND mp."isActive" = true
+                        ORDER BY mp."startDate" DESC
+                        LIMIT 1
+                      ) mp_row
+                    ),
+                    'mealLogs', CASE
+                      WHEN ${includeFullData} THEN (
+                        SELECT COALESCE(
+                          json_agg(ml_row.item ORDER BY ml_row."logDate" DESC),
+                          '[]'::json
+                        )
+                        FROM (
+                          SELECT
+                            ml."logDate",
+                            json_build_object(
+                              'id', ml."id",
+                              'mealName', ml."mealName",
+                              'logDate', ml."logDate",
+                              'totalCalories', ml."totalCalories",
+                              'totalProtein', ml."totalProtein",
+                              'totalCarbs', ml."totalCarbs",
+                              'totalFat', ml."totalFat",
+                              'reviews', (
+                                SELECT COALESCE(
+                                  json_agg(
+                                    json_build_object(
+                                      'id', mr."id",
+                                      'ptId', mr."ptId",
+                                      'comment', mr."comment"
+                                    )
+                                  ),
+                                  '[]'::json
+                                )
+                                FROM "meal_reviews" mr
+                                WHERE mr."mealLogId" = ml."id"
+                              ),
+                              'items', (
+                                SELECT COALESCE(
+                                  json_agg(
+                                    json_build_object(
+                                      'id', mi."id",
+                                      'foodName', mi."foodName",
+                                      'weightInGram', mi."weightInGram",
+                                      'calories', mi."calories"
+                                    )
+                                  ),
+                                  '[]'::json
+                                )
+                                FROM "meal_items" mi
+                                WHERE mi."mealLogId" = ml."id"
+                              )
+                            ) AS item
+                          FROM "meal_logs" ml
+                          WHERE ${includeFullData}
+                            AND ml."userId" = st."id"
+                          ORDER BY ml."logDate" DESC
+                          LIMIT 5
+                        ) ml_row
+                      )
+                      ELSE NULL
+                    END
+                  )
+                ) AS item
+                FROM "student_profiles" sp
+                JOIN "users" st ON st."id" = sp."studentId"
+                WHERE sp."trainerId" = u."id"
+                  AND sp."status"::text = 'APPROVED'
+              ) ap_row
+            ) AS "approvedProfiles",
+            (
+              SELECT COALESCE(
+                json_agg(
+                  json_build_object(
+                    'id', sp."id",
+                    'studentId', sp."studentId",
+                    'assignedAt', sp."assignedAt",
+                    'status', sp."status"::text,
+                    'student', json_build_object(
+                      'fullName', st."fullName",
+                      'email', st."email",
+                      'phone', st."phone",
+                      'avatarUrl', st."avatarUrl"
+                    )
+                  )
+                  ORDER BY sp."assignedAt" DESC
+                ),
+                '[]'::json
+              )
+              FROM "student_profiles" sp
+              JOIN "users" st ON st."id" = sp."studentId"
+              WHERE sp."trainerId" = u."id"
+                AND sp."status"::text = 'PENDING'
+            ) AS "pendingProfiles",
+            (
+              SELECT COALESCE(
+                json_agg(
+                  json_build_object(
+                    'id', ws."id",
+                    'title', ws."title",
+                    'note', ws."note",
+                    'scheduledDate', ws."scheduledDate",
+                    'studentId', ws."studentId",
+                    'isCompleted', ws."isCompleted"
+                  )
+                  ORDER BY ws."scheduledDate" ASC
+                ),
+                '[]'::json
+              )
+              FROM "workout_schedules" ws
+              WHERE ws."scheduledDate" >= ${startOfToday}
+                AND ws."scheduledDate" <= ${endOfToday}
+                AND EXISTS (
+                  SELECT 1
+                  FROM "student_profiles" sp
+                  WHERE sp."studentId" = ws."studentId"
+                    AND sp."trainerId" = u."id"
+                    AND sp."status"::text = 'APPROVED'
+                )
+            ) AS "rawTodaySchedules"
+          FROM "users" u
+          WHERE u."id" = ${ptUserId}
+          LIMIT 1
+        `;
+        const row = rows?.[0];
+        if (!row) {
+          return {
+            ptUser: null,
+            approvedProfiles: [],
+            pendingProfiles: [],
+            rawTodaySchedules: [],
+          };
+        }
+
+        return {
+          ptUser: {
+            fullName: row.coachFullName ?? '',
+            avatarUrl: row.coachAvatar,
+          },
+          approvedProfiles: this.normalizeApprovedProfiles(
+            row.approvedProfiles,
+            lite,
+          ),
+          pendingProfiles: this.normalizePendingProfiles(row.pendingProfiles),
+          rawTodaySchedules: this.normalizeTodaySchedules(
+            row.rawTodaySchedules,
+          ),
+        };
+      } catch (sqlErr) {
+        this.logger.warn(
+          `PT dashboard SQL fallback triggered for ${ptUserId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+        return this.fetchDashboardSnapshotSequential(
+          ptUserId,
+          startOfToday,
+          endOfToday,
+          lite,
+        );
+      }
+    }
+
+    return this.fetchDashboardSnapshotSequential(
+      ptUserId,
+      startOfToday,
+      endOfToday,
+      lite,
+    );
+  }
+
+  private async fetchDashboardSnapshotSequential(
+    ptUserId: string,
+    startOfToday: Date,
+    endOfToday: Date,
+    lite: boolean,
+  ): Promise<DashboardSnapshot> {
+    // Sequential fallback keeps connection usage <= 1 on constrained pools
+    const ptUser: { fullName: string; avatarUrl?: string | null } | null = lite
+      ? await this.prisma.user.findUnique({
+          where: { id: ptUserId },
+          select: { fullName: true },
+        })
+      : await this.prisma.user.findUnique({
+          where: { id: ptUserId },
+          select: { fullName: true, avatarUrl: true },
+        });
+
+    const approvedStudentBaseSelect = {
+      id: true,
+      fullName: true,
+      avatarUrl: true,
+      userPackages: {
+        where: { isActive: true },
+        orderBy: { startDate: 'desc' as const },
+        take: 1,
+        select: {
+          totalSessions: true,
+          remainingSessions: true,
+        },
+      },
+    };
+
+    const approvedProfiles: DashboardApprovedProfileRow[] = lite
+      ? await this.prisma.studentProfile.findMany({
+          where: { trainerId: ptUserId, status: 'APPROVED' },
+          select: {
+            id: true,
+            studentId: true,
+            student: { select: approvedStudentBaseSelect },
+          },
+        })
+      : await this.prisma.studentProfile.findMany({
+          where: { trainerId: ptUserId, status: 'APPROVED' },
+          select: {
+            id: true,
+            studentId: true,
+            student: {
+              select: {
+                ...approvedStudentBaseSelect,
+                mealLogs: {
+                  take: 5,
+                  orderBy: { logDate: 'desc' },
+                  select: {
+                    id: true,
+                    mealName: true,
+                    logDate: true,
+                    totalCalories: true,
+                    totalProtein: true,
+                    totalCarbs: true,
+                    totalFat: true,
+                    reviews: {
+                      select: { id: true, ptId: true, comment: true },
+                    },
+                    items: {
+                      select: {
+                        id: true,
+                        foodName: true,
+                        weightInGram: true,
+                        calories: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+    const pendingProfiles = await this.prisma.studentProfile.findMany({
+      where: {
+        trainerId: ptUserId,
+        status: 'PENDING',
+      },
+      select: {
+        id: true,
+        studentId: true,
+        assignedAt: true,
+        status: true,
+        student: {
+          select: {
+            fullName: true,
+            email: true,
+            phone: true,
+            avatarUrl: true,
+          },
+        },
+      },
+      orderBy: { assignedAt: 'desc' },
+    });
+
+    const rawTodaySchedules = await this.prisma.workoutSchedule.findMany({
+      where: {
+        scheduledDate: {
+          gte: startOfToday,
+          lte: endOfToday,
+        },
+        student: {
+          studentProfiles: {
+            some: {
+              trainerId: ptUserId,
+              status: 'APPROVED',
+            },
+          },
+        },
+      },
+      select: {
+        id: true,
+        title: true,
+        note: true,
+        scheduledDate: true,
+        studentId: true,
+        isCompleted: true,
+      },
+      orderBy: { scheduledDate: 'asc' },
+    });
+
+    return {
+      ptUser,
+      approvedProfiles,
+      pendingProfiles,
+      rawTodaySchedules,
+    };
+  }
+
+  private normalizeApprovedProfiles(
+    raw: unknown,
+    lite: boolean,
+  ): DashboardApprovedProfileRow[] {
+    const rows = parseJsonArray<DashboardApprovedProfileRawRow>(raw);
+    return rows.map((sp) => {
+      if (!sp.student) {
+        return {
+          id: sp.id,
+          studentId: sp.studentId,
+          student: null,
+        };
+      }
+
+      const mealLogs =
+        !lite && Array.isArray(sp.student.mealLogs)
+          ? sp.student.mealLogs.map((log) => ({
+              id: log.id,
+              mealName: log.mealName,
+              logDate: normalizeJsonDate(log.logDate) ?? new Date(),
+              totalCalories: Number(log.totalCalories || 0),
+              totalProtein: Number(log.totalProtein || 0),
+              totalCarbs: Number(log.totalCarbs || 0),
+              totalFat: Number(log.totalFat || 0),
+              reviews: Array.isArray(log.reviews) ? log.reviews : [],
+              items: Array.isArray(log.items) ? log.items : [],
+            }))
+          : undefined;
+
+      return {
+        id: sp.id,
+        studentId: sp.studentId,
+        student: {
+          id: sp.student.id,
+          fullName: sp.student.fullName,
+          avatarUrl: sp.student.avatarUrl ?? null,
+          userPackages: Array.isArray(sp.student.userPackages)
+            ? sp.student.userPackages
+            : [],
+          ...(mealLogs !== undefined ? { mealLogs } : {}),
+        },
+      };
+    });
+  }
+
+  private normalizePendingProfiles(raw: unknown): PendingProfileRow[] {
+    const rows = parseJsonArray<DashboardPendingProfileRawRow>(raw);
+    return rows.map((sp) => ({
+      id: sp.id,
+      studentId: sp.studentId,
+      assignedAt: normalizeJsonDate(sp.assignedAt),
+      status: sp.status,
+      student: sp.student
+        ? {
+            fullName: sp.student.fullName,
+            email: sp.student.email,
+            phone: sp.student.phone,
+            avatarUrl: sp.student.avatarUrl,
+          }
+        : null,
+    }));
+  }
+
+  private normalizeTodaySchedules(raw: unknown): DashboardScheduleRow[] {
+    const rows = parseJsonArray<DashboardScheduleRawRow>(raw);
+    return rows.map((ws) => ({
+      id: ws.id,
+      title: ws.title,
+      note: ws.note ?? null,
+      scheduledDate: normalizeJsonDate(ws.scheduledDate) ?? new Date(),
+      studentId: ws.studentId,
+      isCompleted: Boolean(ws.isCompleted),
+    }));
+  }
+
   private async reconcileCompletedSchedulesToday(
     todaySchedules: ScheduleWithStudentRow[],
     startOfToday: Date,
@@ -346,13 +761,36 @@ export class PtRosterService {
           ),
       );
 
-      for (const compSched of unreconciled) {
-        const activePkg = await this.prisma.memberPackage.findFirst({
-          where: { userId: compSched.studentId, isActive: true },
-          orderBy: { startDate: 'desc' },
-          select: { id: true, remainingSessions: true, totalSessions: true },
-        });
+      if (unreconciled.length === 0) {
+        return reconciledRemaining;
+      }
 
+      const unreconciledStudentIds = Array.from(
+        new Set(unreconciled.map((s) => s.studentId)),
+      );
+      const activePackages = await this.prisma.memberPackage.findMany({
+        where: {
+          userId: { in: unreconciledStudentIds },
+          isActive: true,
+        },
+        orderBy: { startDate: 'desc' },
+        select: {
+          id: true,
+          userId: true,
+          remainingSessions: true,
+          totalSessions: true,
+        },
+      });
+
+      const activePackageByUser = new Map<string, ReconcileActivePackageRow>();
+      for (const pkg of activePackages) {
+        if (!activePackageByUser.has(pkg.userId)) {
+          activePackageByUser.set(pkg.userId, pkg);
+        }
+      }
+
+      for (const compSched of unreconciled) {
+        const activePkg = activePackageByUser.get(compSched.studentId);
         if (!activePkg) continue;
 
         let currentRemaining = activePkg.remainingSessions;
@@ -428,6 +866,7 @@ export class PtRosterService {
         if (Array.isArray(log.reviews) && log.reviews.length === 0) {
           const desc =
             log.items?.map((i) => i.foodName).join(' + ') || log.mealName;
+          const loggedDate = normalizeJsonDate(log.logDate) ?? new Date();
           pendingMeals.push({
             id: log.id,
             studentId: sp.student.id,
@@ -440,11 +879,7 @@ export class PtRosterService {
             proteinGrams: Math.round(log.totalProtein || 0),
             carbsGrams: Math.round(log.totalCarbs || 0),
             fatGrams: Math.round(log.totalFat || 0),
-            loggedAt: log.logDate
-              ? log.logDate instanceof Date
-                ? log.logDate.toISOString()
-                : new Date(log.logDate).toISOString()
-              : new Date().toISOString(),
+            loggedAt: loggedDate.toISOString(),
           });
         }
       }
@@ -455,6 +890,45 @@ export class PtRosterService {
   async getPendingStudentRequests(
     ptUserId: string,
   ): Promise<PTPendingStudentRequest[]> {
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<PendingStudentRequestRawRow[]>`
+          SELECT
+            sp."id",
+            sp."studentId",
+            sp."assignedAt",
+            sp."status"::text AS "status",
+            st."fullName" AS "studentFullName",
+            st."email" AS "studentEmail",
+            st."phone" AS "studentPhone",
+            st."avatarUrl" AS "studentAvatarUrl"
+          FROM "student_profiles" sp
+          JOIN "users" st ON st."id" = sp."studentId"
+          WHERE sp."trainerId" = ${ptUserId}
+            AND sp."status"::text = 'PENDING'
+          ORDER BY sp."assignedAt" DESC
+        `;
+        return (rows || []).map((row) =>
+          mapPendingStudentRequest({
+            id: row.id,
+            studentId: row.studentId,
+            assignedAt: normalizeJsonDate(row.assignedAt),
+            status: row.status,
+            student: {
+              fullName: row.studentFullName,
+              email: row.studentEmail,
+              phone: row.studentPhone,
+              avatarUrl: row.studentAvatarUrl,
+            },
+          }),
+        );
+      } catch (sqlErr) {
+        this.logger.warn(
+          `Pending student requests SQL fallback triggered for ${ptUserId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
+
     const pendingProfiles = await this.prisma.studentProfile.findMany({
       where: {
         trainerId: ptUserId,
@@ -1161,6 +1635,49 @@ export class PtRosterService {
   }
 
   async getPtProfile(ptUserId: string) {
+    let rawRow: PtProfileRawRow | null = null;
+    let fetchedViaRaw = false;
+
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<PtProfileRawRow[]>`
+          SELECT
+            u."id",
+            u."fullName",
+            u."email",
+            u."phone",
+            u."avatarUrl",
+            pa."bio",
+            pa."experienceYears",
+            pa."specialties",
+            pa."certificateUrl",
+            (
+              SELECT COUNT(*)::int
+              FROM "student_profiles" sp
+              WHERE sp."trainerId" = u."id"
+                AND sp."status"::text = 'APPROVED'
+            ) AS "totalStudents"
+          FROM "users" u
+          LEFT JOIN "pt_applications" pa ON pa."userId" = u."id"
+          WHERE u."id" = ${ptUserId}
+          LIMIT 1
+        `;
+        rawRow = rows?.[0] ?? null;
+        fetchedViaRaw = true;
+      } catch (sqlErr) {
+        this.logger.warn(
+          `PT profile SQL fallback triggered for ${ptUserId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
+
+    if (fetchedViaRaw) {
+      if (!rawRow) {
+        throw new NotFoundException('Không tìm thấy thông tin PT');
+      }
+      return this.formatPtProfileResponse(rawRow);
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: ptUserId },
       select: {
@@ -1178,7 +1695,11 @@ export class PtRosterService {
           },
         },
         _count: {
-          select: { studentProfiles: true },
+          select: {
+            trainerProfiles: {
+              where: { status: 'APPROVED' },
+            },
+          },
         },
       },
     });
@@ -1187,20 +1708,36 @@ export class PtRosterService {
       throw new NotFoundException('Không tìm thấy thông tin PT');
     }
 
-    return {
+    return this.formatPtProfileResponse({
       id: user.id,
       fullName: user.fullName,
       email: user.email,
-      phone: user.phone || undefined,
-      avatarUrl: user.avatarUrl || undefined,
-      bio: user.ptApplication?.bio || 'HLV Cá Nhân Chuyên Nghiệp 1:1',
-      experienceYears: user.ptApplication?.experienceYears || 3,
-      specialties: user.ptApplication?.specialties?.length
-        ? user.ptApplication.specialties
-        : ['Tăng cơ giảm mỡ', 'Phục hồi chấn thương', 'Tập luyện 1:1'],
-      certificateUrl: user.ptApplication?.certificateUrl || undefined,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
+      bio: user.ptApplication?.bio ?? null,
+      experienceYears: user.ptApplication?.experienceYears ?? null,
+      specialties: user.ptApplication?.specialties ?? null,
+      certificateUrl: user.ptApplication?.certificateUrl ?? null,
+      totalStudents: user._count?.trainerProfiles ?? 0,
+    });
+  }
+
+  private formatPtProfileResponse(row: PtProfileRawRow) {
+    return {
+      id: row.id,
+      fullName: row.fullName,
+      email: row.email,
+      phone: row.phone || undefined,
+      avatarUrl: row.avatarUrl || undefined,
+      bio: row.bio || 'HLV Cá Nhân Chuyên Nghiệp 1:1',
+      experienceYears: row.experienceYears || 3,
+      specialties:
+        Array.isArray(row.specialties) && row.specialties.length > 0
+          ? row.specialties
+          : ['Tăng cơ giảm mỡ', 'Phục hồi chấn thương', 'Tập luyện 1:1'],
+      certificateUrl: row.certificateUrl || undefined,
       rating: 4.9,
-      totalStudents: user._count?.studentProfiles ?? 0,
+      totalStudents: Number(row.totalStudents ?? 0),
       monthlySessions: 48,
     };
   }

@@ -1,5 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type {
   ExerciseDetailResponse,
@@ -44,6 +44,43 @@ const WORKOUT_SCHEDULE_SELECT = {
     },
   },
 } as const;
+
+interface AssignedMealPlanRawRow {
+  tdee: number | null;
+  trainer: {
+    fullName: string;
+    avatarUrl: string | null;
+  } | null;
+  nutritionTargets: Array<{
+    targetCalo: number;
+    prescribedMealPlan: string | null;
+  }> | null;
+}
+
+interface AssignedWorkoutMetaRawRow {
+  id: string;
+  email: string;
+  fullName: string;
+  trainer: {
+    fullName: string;
+    avatarUrl: string | null;
+  } | null;
+  chosenScheduleId: string | null;
+}
+
+interface ExerciseListRawRow {
+  total: number | bigint;
+  rows: ExerciseItem[] | null;
+}
+
+interface ExerciseDetailRawRow {
+  exercise: ExerciseItem | null;
+  similarExercises: ExerciseItem[] | null;
+}
+
+function escapeSqlLikePattern(value: string): string {
+  return value.replace(/[!%_]/g, '!$&');
+}
 
 @Injectable()
 export class WorkoutService {
@@ -184,19 +221,14 @@ export class WorkoutService {
       return cached;
     }
 
-    // 1. Try standard Prisma query first (when columns match schema)
-    try {
-      const where: Prisma.ExerciseLibraryWhereInput = {};
-      if (category && category !== 'ALL') {
-        where.category = {
-          contains: category,
-          mode: 'insensitive',
-        };
-      }
+    const skip = (pageNum - 1) * limitNum;
 
+    // 1. Prefer single-RTT CTE query on PostgreSQL
+    try {
+      let matchedMuscles: string[] | null = null;
       if (muscle && muscle !== 'ALL') {
         const lower = muscle.toLowerCase().trim();
-        let matchedMuscles: string[] = [muscle];
+        matchedMuscles = [muscle];
 
         if (lower.includes('lưng') || lower.includes('xô')) {
           matchedMuscles = [
@@ -224,12 +256,105 @@ export class WorkoutService {
         } else if (lower.includes('bụng') || lower.includes('core')) {
           matchedMuscles = ['cơ bụng'];
         }
+      }
 
+      if (typeof this.prisma.$queryRaw === 'function') {
+        try {
+          const conditions: Prisma.Sql[] = [];
+          if (category && category !== 'ALL') {
+            conditions.push(
+              Prisma.sql`"category" ILIKE ${`%${escapeSqlLikePattern(category)}%`} ESCAPE '!'`,
+            );
+          }
+          if (matchedMuscles) {
+            conditions.push(
+              Prisma.sql`"primaryMuscles" && ${matchedMuscles}::text[]`,
+            );
+          }
+          if (trimmedSearch !== '') {
+            conditions.push(
+              Prisma.sql`"name" ILIKE ${`%${escapeSqlLikePattern(trimmedSearch)}%`} ESCAPE '!'`,
+            );
+          }
+
+          const whereSql =
+            conditions.length > 0
+              ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
+              : Prisma.empty;
+
+          const rawRows = await this.prisma.$queryRaw<ExerciseListRawRow[]>(
+            Prisma.sql`
+              WITH filtered AS (
+                SELECT
+                  "id",
+                  "name",
+                  "category",
+                  "force",
+                  "level",
+                  "mechanic",
+                  "equipment",
+                  "primaryMuscles",
+                  "secondaryMuscles",
+                  "instructions",
+                  "setupImageUrl",
+                  "startImageUrl"
+                FROM "exercise_libraries"
+                ${whereSql}
+              ),
+              total_cte AS (
+                SELECT COUNT(*)::int AS "total" FROM filtered
+              ),
+              paged AS (
+                SELECT *
+                FROM filtered
+                ORDER BY "name" ASC
+                LIMIT ${limitNum} OFFSET ${skip}
+              )
+              SELECT
+                t."total",
+                COALESCE(
+                  (SELECT json_agg(row_to_json(p) ORDER BY p."name" ASC) FROM paged p),
+                  '[]'::json
+                ) AS "rows"
+              FROM total_cte t
+            `,
+          );
+
+          const aggregated = rawRows?.[0];
+          if (aggregated) {
+            const total = Number(aggregated.total ?? 0);
+            const exercises = Array.isArray(aggregated.rows)
+              ? aggregated.rows
+              : [];
+            const result: ExercisePaginatedResponse = {
+              data: exercises,
+              total,
+              page: pageNum,
+              limit: limitNum,
+              totalPages: Math.ceil(total / limitNum) || 1,
+            };
+            this.setCached(this.exerciseListCache, cacheKey, result);
+            return result;
+          }
+        } catch (sqlErr) {
+          this.logger.warn(
+            `getExercises SQL fallback: ${(sqlErr as Error)?.message || sqlErr}`,
+          );
+        }
+      }
+
+      const where: Prisma.ExerciseLibraryWhereInput = {};
+      if (category && category !== 'ALL') {
+        where.category = {
+          contains: category,
+          mode: 'insensitive',
+        };
+      }
+      if (matchedMuscles) {
         where.primaryMuscles = {
           hasSome: matchedMuscles,
         };
       }
-
       if (trimmedSearch !== '') {
         where.name = {
           contains: trimmedSearch,
@@ -237,15 +362,16 @@ export class WorkoutService {
         };
       }
 
-      const [total, exercises] = await Promise.all([
-        this.prisma.exerciseLibrary.count({ where }),
-        this.prisma.exerciseLibrary.findMany({
-          where,
-          skip: (pageNum - 1) * limitNum,
-          take: limitNum,
-          orderBy: { name: 'asc' },
-        }),
-      ]);
+      const exercises = await this.prisma.exerciseLibrary.findMany({
+        where,
+        skip,
+        take: limitNum,
+        orderBy: { name: 'asc' },
+      });
+      const total =
+        skip === 0 && exercises.length < limitNum
+          ? exercises.length
+          : await this.prisma.exerciseLibrary.count({ where });
 
       const totalPages = Math.ceil(total / limitNum) || 1;
       const result: ExercisePaginatedResponse = {
@@ -280,27 +406,145 @@ export class WorkoutService {
       return cached;
     }
 
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<ExerciseDetailRawRow[]>`
+          WITH target AS (
+            SELECT
+              el."id",
+              el."name",
+              el."category",
+              el."force",
+              el."level",
+              el."mechanic",
+              el."equipment",
+              el."primaryMuscles",
+              el."secondaryMuscles",
+              el."instructions",
+              el."setupImageUrl",
+              el."startImageUrl"
+            FROM "exercise_libraries" el
+            LEFT JOIN "schedule_exercises" se
+              ON se."id" = ${clean}
+             AND se."exerciseLibraryId" = el."id"
+            WHERE el."id" = ${clean}
+               OR se."id" IS NOT NULL
+               OR LOWER(el."name") = LOWER(${clean})
+            ORDER BY
+              CASE
+                WHEN el."id" = ${clean} THEN 0
+                WHEN se."id" IS NOT NULL THEN 1
+                ELSE 2
+              END
+            LIMIT 1
+          ),
+          similar_exercises AS (
+            SELECT
+              s."id",
+              s."name",
+              s."category",
+              s."force",
+              s."level",
+              s."mechanic",
+              s."equipment",
+              s."primaryMuscles",
+              s."secondaryMuscles",
+              s."instructions",
+              s."setupImageUrl",
+              s."startImageUrl",
+              (
+                (CASE WHEN s."category" = t."category" THEN 2 ELSE 0 END) +
+                (CASE WHEN s."mechanic" = t."mechanic" THEN 1 ELSE 0 END)
+              ) AS _score
+            FROM "exercise_libraries" s
+            CROSS JOIN target t
+            WHERE s."id" <> t."id"
+              AND (
+                (COALESCE(array_length(t."primaryMuscles", 1), 0) > 0 AND s."primaryMuscles" && t."primaryMuscles")
+                OR (
+                  COALESCE(array_length(t."primaryMuscles", 1), 0) = 0
+                  AND t."category" IS NOT NULL
+                  AND s."category" = t."category"
+                )
+              )
+            ORDER BY _score DESC, s."name" ASC
+            LIMIT 8
+          )
+          SELECT
+            (SELECT row_to_json(t) FROM target t) AS "exercise",
+            COALESCE(
+              (
+                SELECT json_agg(
+                  json_build_object(
+                    'id', s."id",
+                    'name', s."name",
+                    'category', s."category",
+                    'force', s."force",
+                    'level', s."level",
+                    'mechanic', s."mechanic",
+                    'equipment', s."equipment",
+                    'primaryMuscles', s."primaryMuscles",
+                    'secondaryMuscles', s."secondaryMuscles",
+                    'instructions', s."instructions",
+                    'setupImageUrl', s."setupImageUrl",
+                    'startImageUrl', s."startImageUrl"
+                  )
+                  ORDER BY s._score DESC, s."name" ASC
+                )
+                FROM similar_exercises s
+              ),
+              '[]'::json
+            ) AS "similarExercises"
+        `;
+
+        const row = rows?.[0];
+        if (row) {
+          if (!row.exercise) {
+            throw new NotFoundException(
+              'Không tìm thấy bài tập trong thư viện',
+            );
+          }
+          const detail: ExerciseDetailResponse = {
+            exercise: row.exercise,
+            similarExercises: Array.isArray(row.similarExercises)
+              ? row.similarExercises
+              : [],
+          };
+          this.setCached(this.exerciseDetailCache, clean, detail);
+          return detail;
+        }
+      } catch (err) {
+        if (err instanceof NotFoundException) {
+          throw err;
+        }
+        this.logger.warn(
+          `getExerciseById SQL fallback for ${clean}: ${(err as Error)?.message || err}`,
+        );
+      }
+    }
+
     let exercise: ExerciseItem | null =
       await this.prisma.exerciseLibrary.findUnique({
         where: { id: clean },
       });
 
     if (!exercise) {
-      const [scheduled, byName] = await Promise.all([
-        this.prisma.scheduleExercise.findUnique({
-          where: { id: clean },
-          select: { exercise: true },
-        }),
-        this.prisma.exerciseLibrary.findFirst({
-          where: {
-            name: {
-              equals: clean,
-              mode: 'insensitive',
-            },
+      const scheduled = await this.prisma.scheduleExercise.findUnique({
+        where: { id: clean },
+        select: { exercise: true },
+      });
+      exercise = scheduled?.exercise ?? null;
+    }
+
+    if (!exercise) {
+      exercise = await this.prisma.exerciseLibrary.findFirst({
+        where: {
+          name: {
+            equals: clean,
+            mode: 'insensitive',
           },
-        }),
-      ]);
-      exercise = scheduled?.exercise ?? byName ?? null;
+        },
+      });
     }
 
     if (!exercise) {
@@ -320,7 +564,6 @@ export class WorkoutService {
         orderBy: { name: 'asc' },
       });
 
-      // Rank exercises sharing category or force slightly higher while keeping deterministic order
       similarExercises.sort((a, b) => {
         const scoreA =
           (a.category === exercise.category ? 2 : 0) +
@@ -354,43 +597,93 @@ export class WorkoutService {
     userId: string,
     lite = false,
   ): Promise<MealPlanAssigned | null> {
-    const [user, studentProfiles, nutritionTargets] = await Promise.all([
-      this.prisma.user.findUnique({
+    let userTdee: number | null = null;
+    let trainer: { fullName: string; avatarUrl?: string | null } | undefined;
+    let nutritionTargets: Array<{
+      targetCalo: number;
+      prescribedMealPlan: string | null;
+    }> = [];
+
+    const includeAvatar = !lite;
+    let fetched = false;
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<AssignedMealPlanRawRow[]>`
+          SELECT
+            u."tdee",
+            (
+              SELECT json_build_object(
+                'fullName', t."fullName",
+                'avatarUrl', CASE WHEN ${includeAvatar} THEN t."avatarUrl" ELSE NULL END
+              )
+              FROM "student_profiles" sp
+              JOIN "users" t ON t."id" = sp."trainerId"
+              WHERE sp."studentId" = u."id"
+              ORDER BY
+                CASE sp."status"::text
+                  WHEN 'APPROVED' THEN 0
+                  WHEN 'PENDING' THEN 1
+                  ELSE 2
+                END,
+                sp."assignedAt" DESC
+              LIMIT 1
+            ) AS "trainer",
+            (
+              SELECT COALESCE(json_agg(nt), '[]'::json)
+              FROM (
+                SELECT "targetCalo", "prescribedMealPlan"
+                FROM "nutrition_targets"
+                WHERE "studentId" = u."id"
+                ORDER BY "effectiveDate" DESC
+                LIMIT 5
+              ) nt
+            ) AS "nutritionTargets"
+          FROM "users" u
+          WHERE u."id" = ${userId}
+          LIMIT 1
+        `;
+        const row = rows?.[0];
+        userTdee = row?.tdee ?? null;
+        trainer = row?.trainer ?? undefined;
+        nutritionTargets = row?.nutritionTargets ?? [];
+        fetched = true;
+      } catch (sqlErr) {
+        this.logger.warn(
+          `AssignedMealPlan SQL fallback for ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
+
+    if (!fetched) {
+      const user = await this.prisma.user.findUnique({
         where: { id: userId },
-        select: {
-          tdee: true,
-        },
-      }),
-      this.prisma.studentProfile.findMany({
+        select: { tdee: true },
+      });
+      const studentProfiles = await this.prisma.studentProfile.findMany({
         where: { studentId: userId },
         orderBy: { assignedAt: 'desc' },
         take: 5,
         select: {
           status: true,
-          trainer: {
-            select: {
-              fullName: true,
-              avatarUrl: !lite,
-            },
-          },
+          trainer: lite
+            ? { select: { fullName: true } }
+            : { select: { fullName: true, avatarUrl: true } },
         },
-      }),
-      this.prisma.nutritionTarget.findMany({
+      });
+      nutritionTargets = await this.prisma.nutritionTarget.findMany({
         where: { studentId: userId },
         orderBy: { effectiveDate: 'desc' },
         take: 5,
-        select: {
-          targetCalo: true,
-          prescribedMealPlan: true,
-        },
-      }),
-    ]);
+        select: { targetCalo: true, prescribedMealPlan: true },
+      });
+      userTdee = user?.tdee ?? null;
+      const preferredProfile =
+        studentProfiles.find((sp) => sp.status === 'APPROVED') ||
+        studentProfiles.find((sp) => sp.status === 'PENDING') ||
+        studentProfiles[0];
+      trainer = preferredProfile?.trainer;
+    }
 
-    const preferredProfile =
-      studentProfiles.find((sp) => sp.status === 'APPROVED') ||
-      studentProfiles.find((sp) => sp.status === 'PENDING') ||
-      studentProfiles[0];
-    const trainer = preferredProfile?.trainer;
     const latestTarget = nutritionTargets?.[0];
     const targetWithPrescribed = nutritionTargets?.find(
       (t) => t.prescribedMealPlan && t.prescribedMealPlan.trim() !== '',
@@ -434,9 +727,7 @@ export class WorkoutService {
     const coachAvatar = lite ? undefined : trainer?.avatarUrl || undefined;
 
     // Use DB target calories or fallback to user TDEE/default
-    const targetKcal = Math.round(
-      latestTarget?.targetCalo || user?.tdee || 2000,
-    );
+    const targetKcal = Math.round(latestTarget?.targetCalo || userTdee || 2000);
 
     // Calculate calories per meal based on targets
     const breakfastKcal = Math.round(targetKcal * 0.25);
@@ -521,66 +812,119 @@ export class WorkoutService {
   }
 
   async getAssignedWorkoutPlan(userId: string, lite = false) {
-    const [user, studentProfiles, scheduleCandidates] = await Promise.all([
-      this.prisma.user.findUnique({
+    let user: { id: string; email: string; fullName: string } | null = null;
+    let trainer: { fullName: string; avatarUrl?: string | null } | undefined;
+    let chosenCandidateId: string | null = null;
+
+    const includeAvatar = !lite;
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<AssignedWorkoutMetaRawRow[]>`
+          SELECT
+            u."id",
+            u."email",
+            u."fullName",
+            (
+              SELECT json_build_object(
+                'fullName', t."fullName",
+                'avatarUrl', CASE WHEN ${includeAvatar} THEN t."avatarUrl" ELSE NULL END
+              )
+              FROM "student_profiles" sp
+              JOIN "users" t ON t."id" = sp."trainerId"
+              WHERE sp."studentId" = u."id"
+              ORDER BY
+                CASE sp."status"::text
+                  WHEN 'APPROVED' THEN 0
+                  WHEN 'PENDING' THEN 1
+                  ELSE 2
+                END,
+                sp."assignedAt" DESC
+              LIMIT 1
+            ) AS "trainer",
+            (
+              SELECT ws."id"
+              FROM "workout_schedules" ws
+              WHERE ws."studentId" = u."id"
+              ORDER BY
+                CASE
+                  WHEN EXISTS (
+                    SELECT 1
+                    FROM "schedule_exercises" se
+                    WHERE se."workoutScheduleId" = ws."id"
+                  ) OR ws."note" LIKE '[%'
+                  THEN 0
+                  ELSE 1
+                END,
+                ws."scheduledDate" DESC
+              LIMIT 1
+            ) AS "chosenScheduleId"
+          FROM "users" u
+          WHERE u."id" = ${userId}
+          LIMIT 1
+        `;
+        const row = rows?.[0];
+        if (row) {
+          user = { id: row.id, email: row.email, fullName: row.fullName };
+          trainer = row.trainer ?? undefined;
+          chosenCandidateId = row.chosenScheduleId;
+        }
+      } catch (sqlErr) {
+        this.logger.warn(
+          `AssignedWorkoutPlan SQL fallback for ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
+
+    if (!user) {
+      user = await this.prisma.user.findUnique({
         where: { id: userId },
-        select: {
-          id: true,
-          email: true,
-          fullName: true,
-        },
-      }),
-      this.prisma.studentProfile.findMany({
-        where: { studentId: userId },
-        orderBy: { assignedAt: 'desc' },
-        take: 5,
-        select: {
-          status: true,
-          trainer: {
-            select: {
-              fullName: true,
-              avatarUrl: !lite,
-            },
+        select: { id: true, email: true, fullName: true },
+      });
+      if (user) {
+        const studentProfiles = await this.prisma.studentProfile.findMany({
+          where: { studentId: userId },
+          orderBy: { assignedAt: 'desc' },
+          take: 5,
+          select: {
+            status: true,
+            trainer: lite
+              ? { select: { fullName: true } }
+              : { select: { fullName: true, avatarUrl: true } },
           },
-        },
-      }),
-      this.prisma.workoutSchedule.findMany({
-        where: { studentId: userId },
-        orderBy: { scheduledDate: 'desc' },
-        take: 5,
-        select: {
-          id: true,
-          note: true,
-          _count: {
-            select: {
-              exercises: true,
-            },
+        });
+        const scheduleCandidates = await this.prisma.workoutSchedule.findMany({
+          where: { studentId: userId },
+          orderBy: { scheduledDate: 'desc' },
+          take: 5,
+          select: {
+            id: true,
+            note: true,
+            _count: { select: { exercises: true } },
           },
-        },
-      }),
-    ]);
-
-    const preferredProfile =
-      studentProfiles.find((sp) => sp.status === 'APPROVED') ||
-      studentProfiles.find((sp) => sp.status === 'PENDING') ||
-      studentProfiles[0];
-    let trainer: { fullName: string; avatarUrl?: string | null } | undefined =
-      preferredProfile?.trainer;
-
-    const chosenCandidate =
-      scheduleCandidates.find(
-        (s) =>
-          (s._count?.exercises ?? 0) > 0 || (s.note && s.note.startsWith('[')),
-      ) ?? scheduleCandidates[0];
+        });
+        const preferredProfile =
+          studentProfiles.find((sp) => sp.status === 'APPROVED') ||
+          studentProfiles.find((sp) => sp.status === 'PENDING') ||
+          studentProfiles[0];
+        trainer = preferredProfile?.trainer;
+        const chosenCandidate =
+          scheduleCandidates.find(
+            (s) =>
+              (s._count?.exercises ?? 0) > 0 ||
+              (s.note && s.note.startsWith('[')),
+          ) ?? scheduleCandidates[0];
+        chosenCandidateId = chosenCandidate?.id ?? null;
+      }
+    }
 
     type SelectedWorkoutSchedule = Prisma.WorkoutScheduleGetPayload<{
       select: typeof WORKOUT_SCHEDULE_SELECT;
     }>;
 
     let targetSchedule: SelectedWorkoutSchedule | null | undefined =
-      chosenCandidate
+      chosenCandidateId
         ? await this.prisma.workoutSchedule.findUnique({
-            where: { id: chosenCandidate.id },
+            where: { id: chosenCandidateId },
             select: WORKOUT_SCHEDULE_SELECT,
           })
         : null;
@@ -608,14 +952,15 @@ export class WorkoutService {
     }
 
     if (!trainer) {
-      const activePt = await this.prisma.user.findFirst({
-        where: { role: 'PT' },
-        select: {
-          id: true,
-          fullName: true,
-          avatarUrl: !lite,
-        },
-      });
+      const activePt = lite
+        ? await this.prisma.user.findFirst({
+            where: { role: 'PT' },
+            select: { id: true, fullName: true },
+          })
+        : await this.prisma.user.findFirst({
+            where: { role: 'PT' },
+            select: { id: true, fullName: true, avatarUrl: true },
+          });
       if (activePt) {
         trainer = activePt;
         if (user) {

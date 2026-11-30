@@ -90,6 +90,12 @@ export class NotificationsController {
       return;
     }
 
+    // In-memory SSE subscribers cannot span serverless instances and hit function timeouts.
+    if (process.env.VERCEL || process.env.VERCEL_ENV) {
+      res.status(204).end();
+      return;
+    }
+
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');

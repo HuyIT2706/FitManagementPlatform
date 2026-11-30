@@ -6,6 +6,7 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   UseGuards,
   Request,
 } from '@nestjs/common';
@@ -23,12 +24,16 @@ export class ProgressController {
   constructor(private readonly progressService: ProgressService) {}
 
   @Get('photos')
-  async getPhotos(@Request() req: RequestWithUser) {
+  async getPhotos(
+    @Request() req: RequestWithUser,
+    @Query('limit') limit?: string,
+  ) {
     try {
       const user = req.user as { sub?: string; id?: string } | undefined;
       const userId = user?.sub || user?.id;
       if (!userId || typeof userId !== 'string') return [];
-      return await this.progressService.getPhotos(userId);
+      const parsedLimit = limit !== undefined ? Number(limit) : undefined;
+      return await this.progressService.getPhotos(userId, parsedLimit);
     } catch {
       return [];
     }
@@ -51,8 +56,12 @@ export class ProgressController {
   }
 
   @Get('metrics')
-  async getMetrics(@Request() req: RequestWithUser) {
-    return this.progressService.getMetrics(req.user.sub);
+  async getMetrics(
+    @Request() req: RequestWithUser,
+    @Query('limit') limit?: string,
+  ) {
+    const parsedLimit = limit !== undefined ? Number(limit) : undefined;
+    return this.progressService.getMetrics(req.user.sub, parsedLimit);
   }
 
   @Post('metrics')

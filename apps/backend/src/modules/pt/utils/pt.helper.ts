@@ -70,6 +70,58 @@ export interface PendingProfileRow {
   } | null;
 }
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Safely parses a JSON array column returned by PostgreSQL `$queryRaw` (`json_agg`)
+ * whether already hydrated as an array or serialized as a JSON string.
+ */
+export function parseJsonArray<T>(value: unknown): T[] {
+  if (isUnknownArray(value)) {
+    return value as T[];
+  }
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return isUnknownArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
+ * Normalizes a Date or ISO/PostgreSQL timestamp string into a valid UTC Date instance.
+ * PostgreSQL `json_build_object` formats `timestamp without time zone` (Prisma UTC DateTime)
+ * without a trailing `Z`; appending `Z` prevents local-timezone drift on non-UTC hosts.
+ */
+export function normalizeJsonDate(
+  value: Date | string | null | undefined,
+): Date | null {
+  if (!value) {
+    return null;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const isoCandidate =
+    trimmed.includes(' ') && !trimmed.includes('T')
+      ? trimmed.replace(' ', 'T')
+      : trimmed;
+  const needsUtcSuffix = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(
+    isoCandidate,
+  );
+  const parsed = new Date(needsUtcSuffix ? `${isoCandidate}Z` : isoCandidate);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 /**
  * Enforces IDOR protection by verifying that the PT is assigned and approved for the student.
  */
@@ -144,7 +196,7 @@ export function getVietnamDayWindow(referenceDate: Date = new Date()): {
  * Formats a Date into local YYYY-MM-DD format matching legacy schedule payloads.
  */
 export function formatLocalYyyyMmDd(dateInput: Date | string): string {
-  const dateObj = new Date(dateInput);
+  const dateObj = normalizeJsonDate(dateInput) ?? new Date(dateInput);
   const year = dateObj.getFullYear();
   const month = String(dateObj.getMonth() + 1).padStart(2, '0');
   const day = String(dateObj.getDate()).padStart(2, '0');
@@ -204,6 +256,15 @@ export function formatScheduleSessionItems(
   });
 }
 
+function normalizeBindStatus(
+  status?: string | null,
+): 'PENDING' | 'APPROVED' | 'REJECTED' {
+  if (status === 'APPROVED' || status === 'REJECTED') {
+    return status;
+  }
+  return 'PENDING';
+}
+
 /**
  * Maps a pending StudentProfile record into the PTPendingStudentRequest response shape.
  */
@@ -211,17 +272,7 @@ export function mapPendingStudentRequest(
   sp: PendingProfileRow,
 ): PTPendingStudentRequest {
   const student = sp.student;
-  let requestedAt = new Date().toISOString();
-  if (sp.assignedAt) {
-    try {
-      requestedAt =
-        sp.assignedAt instanceof Date
-          ? sp.assignedAt.toISOString()
-          : new Date(sp.assignedAt).toISOString();
-    } catch {
-      // Ignore invalid date values
-    }
-  }
+  const requestedDate = normalizeJsonDate(sp.assignedAt) ?? new Date();
 
   return {
     id: sp.id,
@@ -230,8 +281,8 @@ export function mapPendingStudentRequest(
     studentEmail: student?.email || 'N/A',
     studentPhone: student?.phone || undefined,
     studentAvatar: student?.avatarUrl || DEFAULT_AVATAR_URL,
-    requestedAt,
-    status: (sp.status || 'PENDING') as 'PENDING' | 'APPROVED' | 'REJECTED',
+    requestedAt: requestedDate.toISOString(),
+    status: normalizeBindStatus(sp.status),
   };
 }
 

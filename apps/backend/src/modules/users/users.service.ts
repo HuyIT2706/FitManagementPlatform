@@ -1,8 +1,78 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
-import type { Gender, ActivityLevel } from '@prisma/client';
+import type {
+  ActivityLevel,
+  Gender,
+  PtApplicationStatus,
+  Role,
+  StudentBindStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OnboardingDto } from './dto/onboarding.dto';
 import { upsertRecentBodyMetric } from '../../common/utils/body-metric.util';
+
+interface GetMeRawRow {
+  id: string;
+  email: string;
+  fullName: string;
+  avatarUrl: string | null;
+  phone: string | null;
+  role: Role;
+  gender: Gender | null;
+  height: number | null;
+  dateOfBirth: Date | null;
+  activityLevel: ActivityLevel | null;
+  goal: string | null;
+  targetWeight: number | null;
+  onboardingCompleted: boolean;
+  createdAt: Date;
+  nutritionTargets: Array<{
+    id: string;
+    targetCalo: number;
+    targetProtein: number;
+    targetCarbs: number;
+    targetFat: number;
+  }> | null;
+  bodyMetrics: Array<{
+    weight: number;
+    height: number | null;
+    bodyFat: number | null;
+    muscleMass: number | null;
+    recordedAt: string | Date;
+  }> | null;
+  initialBodyWeight: number | null;
+  preferredStudentProfile: {
+    id: string;
+    status: StudentBindStatus;
+    assignedAt: string | Date;
+    trainer: {
+      id: string;
+      fullName: string;
+      avatarUrl: string | null;
+      phone: string | null;
+      email: string;
+    } | null;
+  } | null;
+  latestMemberPkg: {
+    id: string;
+    isActive: boolean;
+    totalSessions: number;
+    remainingSessions: number;
+    startDate: string | Date;
+    endDate: string | Date;
+    gymPackage: {
+      id: string;
+      title: string;
+      price: number;
+    };
+  } | null;
+  ptApplication: {
+    status: PtApplicationStatus;
+    adminNote: string | null;
+    experienceYears: number;
+    specialties: string[];
+    bio: string | null;
+  } | null;
+}
 
 export interface UpdateProfileDto {
   fullName?: string;
@@ -80,38 +150,170 @@ export class UsersService {
     };
   }
 
-  async getMe(userId: string) {
-    try {
-      const [
-        user,
-        nutritionTargets,
-        bodyMetrics,
-        earliestMetric,
-        studentProfiles,
-        memberPackages,
-        ptApplication,
-      ] = await Promise.all([
-        this.prisma.user.findUnique({
-          where: { id: userId },
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-            avatarUrl: true,
-            phone: true,
-            role: true,
-            gender: true,
-            height: true,
-            dateOfBirth: true,
-            activityLevel: true,
-            goal: true,
-            targetWeight: true,
-            onboardingCompleted: true,
-            createdAt: true,
-          },
-        }),
-        this.prisma.nutritionTarget.findMany({
-          where: { studentId: userId },
+  private async fetchMeAggregated(userId: string) {
+    if (typeof this.prisma.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw<GetMeRawRow[]>`
+          SELECT
+            u."id",
+            u."email",
+            u."fullName",
+            u."avatarUrl",
+            u."phone",
+            u."role"::text AS "role",
+            u."gender"::text AS "gender",
+            u."height",
+            u."dateOfBirth",
+            u."activityLevel"::text AS "activityLevel",
+            u."goal",
+            u."targetWeight",
+            u."onboardingCompleted",
+            u."createdAt",
+            (
+              SELECT COALESCE(json_agg(nt), '[]'::json)
+              FROM (
+                SELECT "id", "targetCalo", "targetProtein", "targetCarbs", "targetFat"
+                FROM "nutrition_targets"
+                WHERE "studentId" = u."id"
+                ORDER BY "effectiveDate" DESC
+                LIMIT 1
+              ) nt
+            ) AS "nutritionTargets",
+            (
+              SELECT COALESCE(json_agg(bm), '[]'::json)
+              FROM (
+                SELECT "weight", "height", "bodyFat", "muscleMass", "recordedAt"
+                FROM "body_metrics"
+                WHERE "userId" = u."id"
+                ORDER BY "recordedAt" DESC
+                LIMIT 1
+              ) bm
+            ) AS "bodyMetrics",
+            (
+              SELECT "weight"
+              FROM "body_metrics"
+              WHERE "userId" = u."id"
+              ORDER BY "recordedAt" ASC
+              LIMIT 1
+            ) AS "initialBodyWeight",
+            (
+              SELECT json_build_object(
+                'id', sp."id",
+                'status', sp."status"::text,
+                'assignedAt', sp."assignedAt",
+                'trainer', json_build_object(
+                  'id', t."id",
+                  'fullName', t."fullName",
+                  'avatarUrl', t."avatarUrl",
+                  'phone', t."phone",
+                  'email', t."email"
+                )
+              )
+              FROM "student_profiles" sp
+              JOIN "users" t ON t."id" = sp."trainerId"
+              WHERE sp."studentId" = u."id"
+              ORDER BY
+                CASE sp."status"::text
+                  WHEN 'APPROVED' THEN 0
+                  WHEN 'PENDING' THEN 1
+                  ELSE 2
+                END,
+                sp."assignedAt" DESC
+              LIMIT 1
+            ) AS "preferredStudentProfile",
+            (
+              SELECT json_build_object(
+                'id', mp."id",
+                'isActive', mp."isActive",
+                'totalSessions', mp."totalSessions",
+                'remainingSessions', mp."remainingSessions",
+                'startDate', mp."startDate",
+                'endDate', mp."endDate",
+                'gymPackage', json_build_object(
+                  'id', gp."id",
+                  'title', gp."title",
+                  'price', gp."price"
+                )
+              )
+              FROM "member_packages" mp
+              JOIN "gym_packages" gp ON gp."id" = mp."packageId"
+              WHERE mp."userId" = u."id"
+              ORDER BY mp."isActive" DESC, mp."startDate" DESC
+              LIMIT 1
+            ) AS "latestMemberPkg",
+            (
+              SELECT json_build_object(
+                'status', pa."status"::text,
+                'adminNote', pa."adminNote",
+                'experienceYears', pa."experienceYears",
+                'specialties', pa."specialties",
+                'bio', pa."bio"
+              )
+              FROM "pt_applications" pa
+              WHERE pa."userId" = u."id"
+              LIMIT 1
+            ) AS "ptApplication"
+          FROM "users" u
+          WHERE u."id" = ${userId}
+          LIMIT 1
+        `;
+        const row = rows?.[0];
+        if (!row) return null;
+
+        const {
+          nutritionTargets,
+          bodyMetrics,
+          initialBodyWeight,
+          preferredStudentProfile,
+          latestMemberPkg,
+          ptApplication,
+          ...userFields
+        } = row;
+
+        return {
+          user: userFields,
+          nutritionTargets: nutritionTargets ?? [],
+          bodyMetrics: (bodyMetrics ?? []).map((bm) => ({
+            ...bm,
+            recordedAt: new Date(bm.recordedAt),
+          })),
+          earliestWeight: initialBodyWeight,
+          studentProfile: preferredStudentProfile,
+          latestMemberPkg: latestMemberPkg
+            ? {
+                ...latestMemberPkg,
+                startDate: new Date(latestMemberPkg.startDate),
+                endDate: new Date(latestMemberPkg.endDate),
+              }
+            : null,
+          ptApplication,
+        };
+      } catch (sqlErr) {
+        this.logger.warn(
+          `Aggregated getMe SQL fallback triggered for ${userId}: ${(sqlErr as Error)?.message || sqlErr}`,
+        );
+      }
+    }
+
+    // Sequential fallback keeps connection usage <= 1 on constrained pools
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        avatarUrl: true,
+        phone: true,
+        role: true,
+        gender: true,
+        height: true,
+        dateOfBirth: true,
+        activityLevel: true,
+        goal: true,
+        targetWeight: true,
+        onboardingCompleted: true,
+        createdAt: true,
+        nutritionTargets: {
           orderBy: { effectiveDate: 'desc' },
           take: 1,
           select: {
@@ -121,9 +323,8 @@ export class UsersService {
             targetCarbs: true,
             targetFat: true,
           },
-        }),
-        this.prisma.bodyMetric.findMany({
-          where: { userId },
+        },
+        bodyMetrics: {
           orderBy: { recordedAt: 'desc' },
           take: 1,
           select: {
@@ -133,14 +334,8 @@ export class UsersService {
             muscleMass: true,
             recordedAt: true,
           },
-        }),
-        this.prisma.bodyMetric.findFirst({
-          where: { userId },
-          orderBy: { recordedAt: 'asc' },
-          select: { weight: true },
-        }),
-        this.prisma.studentProfile.findMany({
-          where: { studentId: userId },
+        },
+        studentProfiles: {
           orderBy: { assignedAt: 'desc' },
           take: 5,
           select: {
@@ -157,18 +352,8 @@ export class UsersService {
               },
             },
           },
-        }),
-        this.prisma.memberPackage.findMany({
-          where: { userId },
-          orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
-          take: 1,
-          select: {
-            isActive: true,
-            ...MEMBER_PACKAGE_SELECT,
-          },
-        }),
-        this.prisma.ptApplication.findUnique({
-          where: { userId },
+        },
+        ptApplication: {
           select: {
             status: true,
             adminNote: true,
@@ -176,20 +361,66 @@ export class UsersService {
             specialties: true,
             bio: true,
           },
-        }),
-      ]);
+        },
+      },
+    });
+    if (!user) return null;
 
-      if (!user) return null;
+    const {
+      nutritionTargets,
+      bodyMetrics,
+      studentProfiles,
+      ptApplication,
+      ...userFields
+    } = user;
+    const earliestMetric = await this.prisma.bodyMetric.findFirst({
+      where: { userId },
+      orderBy: { recordedAt: 'asc' },
+      select: { weight: true },
+    });
+    const memberPackages = await this.prisma.memberPackage.findMany({
+      where: { userId },
+      orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
+      take: 1,
+      select: {
+        isActive: true,
+        ...MEMBER_PACKAGE_SELECT,
+      },
+    });
+    const approvedProfile = studentProfiles?.find(
+      (sp) => sp.status === 'APPROVED',
+    );
+    const pendingProfile = studentProfiles?.find(
+      (sp) => sp.status === 'PENDING',
+    );
+    const studentProfile =
+      approvedProfile || pendingProfile || studentProfiles?.[0] || null;
 
-      // Prioritize APPROVED PT profile, then PENDING, then whatever profile is latest
-      const approvedProfile = studentProfiles?.find(
-        (sp) => sp.status === 'APPROVED',
-      );
-      const pendingProfile = studentProfiles?.find(
-        (sp) => sp.status === 'PENDING',
-      );
-      const studentProfile =
-        approvedProfile || pendingProfile || studentProfiles?.[0] || null;
+    return {
+      user: userFields,
+      nutritionTargets,
+      bodyMetrics,
+      earliestWeight: earliestMetric?.weight ?? null,
+      studentProfile,
+      latestMemberPkg: memberPackages?.[0] ?? null,
+      ptApplication,
+    };
+  }
+
+  async getMe(userId: string) {
+    try {
+      const aggregated = await this.fetchMeAggregated(userId);
+      if (!aggregated) return null;
+
+      const {
+        user,
+        nutritionTargets,
+        bodyMetrics,
+        earliestWeight,
+        studentProfile,
+        latestMemberPkg,
+        ptApplication,
+      } = aggregated;
 
       const ptBindStatus = studentProfile?.status || null;
       const assignedPt = studentProfile?.trainer
@@ -201,7 +432,6 @@ export class UsersService {
           }
         : null;
 
-      const latestMemberPkg = memberPackages?.[0] ?? null;
       let activePackage =
         latestMemberPkg &&
         (latestMemberPkg.isActive !== false || assignedPt?.isApproved)
@@ -294,8 +524,7 @@ export class UsersService {
 
       const isLosing = (weight || 70) > (user.targetWeight || 70);
       const suggestedOffset = isLosing ? -400 : 300;
-      const initialWeight =
-        earliestMetric?.weight ?? user.targetWeight ?? weight;
+      const initialWeight = earliestWeight ?? user.targetWeight ?? weight;
 
       return {
         ...user,

@@ -10,13 +10,18 @@ export const swrFetcher = async <T>(url: string): Promise<T> => {
   return res.data;
 };
 
-/** Global SWR defaults: deduplicate requests within 30s across tab navigation. */
+/** Global SWR defaults: deduplicate requests within 30s and cap retries on transient 5xx errors. */
 export const DEFAULT_SWR_OPTIONS: SWRConfiguration = {
   revalidateOnFocus: false,
   revalidateIfStale: false,
   revalidateOnReconnect: false,
   dedupingInterval: 30000,
-  errorRetryCount: 3,
+  errorRetryCount: 1,
+  errorRetryInterval: 4000,
+  shouldRetryOnError: (err: unknown) => {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    return !status || status >= 500;
+  },
 };
 
 /** Checks whether an auth token is currently present in browser storage. */

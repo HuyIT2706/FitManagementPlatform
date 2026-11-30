@@ -73,23 +73,66 @@ export function startNotificationStream(): () => void {
   let disposed = false;
   let activeController: AbortController | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let retryDelayMs = 1500;
+  let retryDelayMs = 3000;
   let hasConnectedOnce = false;
   let lastReconnectSyncAt = 0;
-  const RECONNECT_SYNC_COOLDOWN_MS = 30_000;
+  let waitingForVisible = false;
+  const RECONNECT_SYNC_COOLDOWN_MS = 60_000;
 
   const scheduleReconnect = (delayMs?: number) => {
     if (disposed || reconnectTimer) return;
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden'
+    ) {
+      waitingForVisible = true;
+      return;
+    }
     const waitMs = delayMs ?? retryDelayMs;
-    retryDelayMs = Math.min(retryDelayMs * 2, 15000);
+    retryDelayMs = Math.min(retryDelayMs * 2, 60_000);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       void connect();
     }, waitMs);
   };
 
+  const handleVisibilityChange = () => {
+    if (
+      !disposed &&
+      waitingForVisible &&
+      document.visibilityState === 'visible'
+    ) {
+      waitingForVisible = false;
+      scheduleReconnect(500);
+    }
+  };
+
+  const disposeStream = () => {
+    disposed = true;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    activeController?.abort();
+    activeController = null;
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+
   const connect = async (forceRefresh = false): Promise<void> => {
     if (disposed) return;
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden'
+    ) {
+      waitingForVisible = true;
+      return;
+    }
 
     const token = await getValidAccessToken(forceRefresh);
     if (!token || disposed) return;
@@ -115,20 +158,25 @@ export function startNotificationStream(): () => void {
         return;
       }
 
+      // Serverless backends return 204 when in-memory SSE streaming is disabled; rely on polling cleanly.
+      if (response.status === 204) {
+        disposeStream();
+        return;
+      }
+
       if (!response.ok || !response.body) {
         scheduleReconnect();
         return;
       }
 
-      const now = Date.now();
+      const streamOpenedAt = Date.now();
       if (
         hasConnectedOnce &&
-        now - lastReconnectSyncAt >= RECONNECT_SYNC_COOLDOWN_MS
+        streamOpenedAt - lastReconnectSyncAt >= RECONNECT_SYNC_COOLDOWN_MS
       ) {
-        lastReconnectSyncAt = now;
+        lastReconnectSyncAt = streamOpenedAt;
         const currentPath = window.location.pathname;
         void mutate('/notifications');
-        void mutate('/users/me');
         if (currentPath.startsWith('/pt')) {
           void mutate(isPtDashboardKey);
         }
@@ -141,7 +189,6 @@ export function startNotificationStream(): () => void {
         }
       }
       hasConnectedOnce = true;
-      retryDelayMs = 1500;
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -159,8 +206,12 @@ export function startNotificationStream(): () => void {
         }
       }
 
+      if (Date.now() - streamOpenedAt >= 15_000) {
+        retryDelayMs = 3000;
+      }
+
       if (!disposed) {
-        scheduleReconnect(1500);
+        scheduleReconnect();
       }
     } catch (err: unknown) {
       if (disposed || (err instanceof Error && err.name === 'AbortError')) {
@@ -172,13 +223,5 @@ export function startNotificationStream(): () => void {
 
   void connect();
 
-  return () => {
-    disposed = true;
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    activeController?.abort();
-    activeController = null;
-  };
+  return disposeStream;
 }
